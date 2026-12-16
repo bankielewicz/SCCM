@@ -69,6 +69,7 @@ function Invoke-TriageStage {
     Set-TriageProgress $Context $Percent $Title
     try { & $Action $Context }
     catch {
+        if ($_.Exception -is [OperationCanceledException]) { throw }
         Add-TriageCheck $Context "Collector.$Percent" $Title Unknown $_.Exception.Message 'This collector was incomplete. Check the script log and continue with the other sources.' Coverage
         Write-TriageLog $Context Debug $_.ScriptStackTrace
     }

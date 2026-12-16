@@ -1,0 +1,33 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    Opens the read-only SCCM SQL Triage desktop application, with no arguments.
+.DESCRIPTION
+    Self-contained GUI generated from the reviewed PowerShell sources and assets.
+    Edit lib/ or assets/ and rebuild with build/New-TriageLauncher.ps1.
+    Use an approved, signed copy where required. No policy settings are changed.
+#>
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'SCCM SQL Triage requires Windows with a desktop session.' }
+if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+    $engine = 'powershell.exe'
+    if ($PSVersionTable.PSEdition -eq 'Core') { $engine = 'pwsh.exe' }
+    & (Join-Path $PSHOME $engine) -NoProfile -STA -File $PSCommandPath
+    return
+}
+Add-Type -AssemblyName WindowsBase,PresentationCore,PresentationFramework,System.Windows.Forms
+try {
+# STATIC PROJECT CONTENT
+    if ($MyInvocation.InvocationName -ne '.') {
+        $windowState = New-TriageWindow
+        $null = $windowState.Window.ShowDialog()
+    }
+} catch {
+    if ($MyInvocation.InvocationName -eq '.') { throw }
+    $description = $_.Exception.Message
+    if ($description -match 'AuthorizationManager|digitally signed|running scripts is disabled|cannot be loaded because') {
+        $description += [Environment]::NewLine + 'PowerShell could not authorize the complete installation. Ask your Windows administrator to review publisher trust, policy and the deployment source for all scripts.'
+    }
+    $null = [Windows.MessageBox]::Show($description,'SCCM SQL Triage • startup','OK','Error')
+    exit 1
+}

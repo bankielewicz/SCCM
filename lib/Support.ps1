@@ -1,6 +1,14 @@
 ﻿# Shared, non-interactive helpers. No dependency on the ConfigMgr console, SMO or SQLPS.
 $script:TriageHome = Split-Path -Parent $PSScriptRoot
-$script:TriageVersion = '1.0.1'
+$script:TriageVersion = '1.0.2'
+
+function Get-TriageAsset {
+    param([string]$Name)
+    if ($script:TriageResources -and $script:TriageResources.ContainsKey($Name)) {
+        return $script:TriageResources[$Name]
+    }
+    [IO.File]::ReadAllText((Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets') $Name))
+}
 
 function Get-TriageTime {
     param([datetime]$Date = [datetime]::UtcNow)
@@ -136,7 +144,7 @@ function Get-TriageDefaults {
         EventLimit = 500
         MatchLimit = 120
         LogLevel = 'Normal'
-        RunInWindow = $false
+        RunInWindow = $true
         ReadEvents = $true
         ReadSqlLog = $true
         TestLogin = $true
@@ -245,6 +253,7 @@ function Write-TriageLog {
 function Set-TriageProgress {
     param($Context, [int]$Percent, [string]$Message)
     if ($Context.Progress) {
+        if ($Context.Progress.Pump) { & $Context.Progress.Pump $Percent $Message }
         $Context.Progress.Percent = $Percent
         $Context.Progress.Message = $Message
     }

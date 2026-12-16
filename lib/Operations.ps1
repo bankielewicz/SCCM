@@ -31,7 +31,9 @@ function Get-TriageExecutionInfo {
     } catch { $scopes = 'Policy details unavailable to this process' }
     $marked = 0
     $scripts = @(Join-Path $script:TriageHome 'Start-SccmSqlTriage.ps1')
-    $scripts += @(Get-ChildItem -LiteralPath (Join-Path $script:TriageHome 'lib') -File -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    if ([IO.Directory]::Exists((Join-Path $script:TriageHome 'lib'))) {
+        $scripts += @(Get-ChildItem -LiteralPath (Join-Path $script:TriageHome 'lib') -File -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    }
     foreach ($item in $scripts) {
         try {
             # Only count zone markers. Never record referrer URLs or download links.

@@ -23,10 +23,43 @@ Describe 'SCCM desktop workflow' -Skip:($env:OS -ne 'Windows_NT' -or [Threading.
         }
         Mock Get-TriageRegistryValue { '' }
         $script:Ui = New-TriageWindow
+        # Exercise the optional worker in its own fixtures. The standalone test verifies the default.
+        $script:Ui.Config.RunInWindow = $false
     }
     AfterEach {
         if ($script:Ui.Worker) { Stop-TriageWorker $script:Ui; Wait-TestWindow $script:Ui }
         $script:Ui.Window.Close()
+    }
+    It 'runs the self-contained launcher alone with no background library or external template' {
+        $lone = Join-Path $TestDrive 'single launcher'
+        [void][IO.Directory]::CreateDirectory($lone)
+        Copy-Item -LiteralPath (Join-Path $project 'Start-SccmSqlTriage.ps1') -Destination $lone
+        . (Join-Path $lone 'Start-SccmSqlTriage.ps1')
+        $app = New-TriageWindow
+        try {
+            $app.Config.RunInWindow | Should -BeTrue
+            $app.EditRunInWindow.IsEnabled | Should -BeFalse
+            Invoke-TestButton $app.ScreenshotButton
+            $app.Run.Mode | Should -Be 'Example'
+            $app.Worker | Should -BeNullOrEmpty
+            Invoke-TestButton $app.GenerateButton
+            [IO.File]::Exists($app.ReportPath) | Should -BeTrue
+            (Split-Path $app.ReportPath) | Should -Be (Join-Path $lone 'reports')
+            [IO.Directory]::Exists((Join-Path $lone 'lib')) | Should -BeFalse
+        } finally { $app.Window.Close() }
+    }
+    It 'warns when the background library step takes unusually long' {
+        $ui = $script:Ui
+        $ui.Worker = [pscustomobject]@{
+            Task='Example'; Pipe=$true; Cancelled=$false; DelayLogged=$false
+            Async=@{ IsCompleted = $false }; Started=[datetime]::UtcNow.AddSeconds(-15)
+            Progress=@{ Message = 'Authorizing the background libraries'; Percent = 0 }
+        }
+        try {
+            Update-TriageWorker $ui
+            $ui.Status.Text | Should -Match 'Check the console'
+            $ui.Worker.DelayLogged | Should -BeTrue
+        } finally { $ui.Worker = $null }
     }
     It 'launches idle and exposes every setting' {
         $script:Ui.Worker | Should -BeNullOrEmpty

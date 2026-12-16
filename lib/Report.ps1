@@ -29,9 +29,8 @@ function Export-TriageReport {
     $ErrorActionPreference = 'Stop'
     $log = [pscustomobject]@{ LogFile = $paths.LogFile; Level = $Level; LogProblem = '' }
     Write-TriageLog $log Normal 'Generating offline HTML report.'
-    $assetRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'assets'
-    $style = [IO.File]::ReadAllText((Join-Path $assetRoot 'report.css'))
-    $javascript = [IO.File]::ReadAllText((Join-Path $assetRoot 'report.js')).Replace("`r`n","`n")
+    $style = Get-TriageAsset 'report.css'
+    $javascript = (Get-TriageAsset 'report.js').Replace("`r`n","`n")
     $hasher = [Security.Cryptography.SHA256]::Create()
     try { $hash = [Convert]::ToBase64String($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($javascript))) }
     finally { $hasher.Dispose() }

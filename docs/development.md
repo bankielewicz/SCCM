@@ -2,6 +2,17 @@
 
 [Quick start](../README.md) · [Operator guide](operator-guide.md)
 
+## Build the portable GUI
+
+The root launcher is generated source. Edit `lib`, `assets` or `build/Launcher.template`, then run the build before testing or signing. The build embeds literal WPF and report resources and the project functions in a reviewable script. It uses no network connection. Only the separate endpoint helper and optional background mode need the library folder at runtime.
+
+```powershell
+.\build\New-TriageLauncher.ps1
+.\build\New-TriageLauncher.ps1 -Check
+```
+
+Verify or sign the finished script under your organization's policy. Rebuilding changes its bytes.
+
 ## Run the tests
 
 Use a clean Windows checkout with a desktop session. Install Pester 5.5 or newer in the 5.x series for each PowerShell edition you test. From the project root, open `powershell.exe -NoProfile -STA` and `pwsh.exe -NoProfile -STA` in turn. Run this block in each.
