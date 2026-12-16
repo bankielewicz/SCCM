@@ -1,0 +1,7 @@
+/output/
+/reports/
+/logs/
+/endpoint-target.json
+/design/*.blend*
+__pycache__/
+*.tmp

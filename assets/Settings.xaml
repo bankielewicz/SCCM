@@ -1,0 +1,213 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Segoe UI" FontSize="14" Foreground="#142F43">
+    <Grid Margin="30,20,30,14" MaxWidth="1140">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,15">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Script logging" VerticalAlignment="Center" Margin="0,0,12,0" FontWeight="SemiBold"/>
+                <ComboBox x:Name="EditLogLevel" Width="142" AutomationProperties.Name="Script logging"/>
+            </StackPanel>
+            <StackPanel>
+                <TextBlock Text="Settings" Style="{DynamicResource Heading}"/>
+                <TextBlock Text="Review detected values before connecting. Saved settings apply to the next run." Style="{DynamicResource Subtle}" Margin="0,4,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{DynamicResource Panel}" Padding="0,0,0,4">
+            <TabControl x:Name="SettingsTabs">
+                <TabItem Header="Site and SQL">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,15,16">
+                            <TextBlock Text="Connection targets" Style="{DynamicResource Section}"/>
+                            <UniformGrid Columns="2" Margin="0,4,0,0">
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Site server" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSiteServer" AutomationProperties.Name="Site server"/>
+                                    <TextBlock Text="Computer name or FQDN" Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Site code" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSiteCode" AutomationProperties.Name="Site code"/>
+                                    <TextBlock Text="Optional three-character code" Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="SQL host or listener" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSqlHost" AutomationProperties.Name="SQL host or listener"/>
+                                    <TextBlock Text="One host name. Leave blank to skip SQL." Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="SQL instance" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSqlInstance" AutomationProperties.Name="SQL instance"/>
+                                    <TextBlock Text="Blank for the default instance" Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Static TCP port" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditPort" AutomationProperties.Name="Static TCP port"/>
+                                    <TextBlock Text="Explicit port takes precedence over instance discovery." Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Site database" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditDatabase" AutomationProperties.Name="Site database"/>
+                                    <TextBlock Text="Confirm the actual catalog, usually CM_ plus site code." Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="SQL Windows node" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSqlNode" AutomationProperties.Name="SQL Windows node"/>
+                                    <TextBlock Text="Physical host for services and events. Defaults to SQL host." Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Investigation area" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditFocus" AutomationProperties.Name="Investigation area"/>
+                                    <TextBlock Text="Select which checks and log names to use." Style="{DynamicResource Subtle}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <WrapPanel Margin="0,1,0,5">
+                                <CheckBox x:Name="EditTestLogin" Content="Windows SQL login"/>
+                                <CheckBox x:Name="EditReadSqlLog" Content="Read SQL ERRORLOG via SQL"/>
+                                <CheckBox x:Name="EditReadEvents" Content="Read live Windows events"/>
+                                <CheckBox x:Name="EditMultiSubnet" Content="Multi-subnet listener"/>
+                            </WrapPanel>
+                            <Border Background="#EDF6F9" CornerRadius="6" Padding="14,11" Margin="0,4,10,0">
+                                <TextBlock Style="{DynamicResource Subtle}" Text="Connection tests originate on this computer. SQL uses the current Windows identity and .NET SqlClient with certificate validation. Client health checks run locally. Use the identity tab to compare with the site service."/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Log folders">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,23,18">
+                            <TextBlock Text="Evidence locations" Style="{DynamicResource Section}"/>
+                            <TextBlock Style="{DynamicResource Subtle}" Margin="0,0,0,10" Text="Use folders on this computer or approved UNC paths. Changing a server name does not redirect local paths. Review files reads these folders only. Clear any optional path to skip it."/>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="ConfigMgr site logs" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickSiteLogs" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse ConfigMgr site logs"/>
+                                <TextBox x:Name="EditSiteLogs" AutomationProperties.Name="ConfigMgr site logs"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="Setup and prerequisites" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickSetupLogs" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse Setup and prerequisites"/>
+                                <TextBox x:Name="EditSetupLogs" AutomationProperties.Name="Setup and prerequisites"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="SQL ERRORLOG copies" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickSqlLogs" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse SQL ERRORLOG copies"/>
+                                <TextBox x:Name="EditSqlLogs" AutomationProperties.Name="SQL ERRORLOG copies"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="Client logs" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickClientLogs" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse Client logs"/>
+                                <TextBox x:Name="EditClientLogs" AutomationProperties.Name="Client logs"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="Client setup logs" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickClientSetup" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse Client setup logs"/>
+                                <TextBox x:Name="EditClientSetup" AutomationProperties.Name="Client setup logs"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="Task sequence logs" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickTaskLogs" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse Task sequence logs"/>
+                                <TextBox x:Name="EditTaskLogs" AutomationProperties.Name="Task sequence logs"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,5,0,6">
+                                <TextBlock Text="Exported Windows events" VerticalAlignment="Center" Width="190"/>
+                                <Button DockPanel.Dock="Right" x:Name="PickEventFiles" Content="Browse…" Padding="12,5" Margin="9,0,0,0" AutomationProperties.Name="Browse Exported Windows events"/>
+                                <TextBox x:Name="EditEventFiles" AutomationProperties.Name="Exported Windows events"/>
+                            </DockPanel>
+                            <TextBlock Style="{DynamicResource Subtle}" Margin="0,8,0,6" Text="Use ERRORLOG, ERRORLOG.1 and later archives for SQL. Windows files may be named Application.evtx or System.evtx, optionally prefixed by Site-, SQL- or Client-. Copy active and .lo_ files together."/>
+                            <TextBlock x:Name="FolderNote" Style="{DynamicResource Subtle}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Time and limits">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,12,18">
+                            <TextBlock Text="Incident window" Style="{DynamicResource Section}"/>
+                            <TextBlock Style="{DynamicResource Subtle}" Text="Leave the center empty for a rolling lookback. To investigate an older incident, enter site time as yyyy-MM-dd HH:mm:ss. A center uses the minutes on each side instead of lookback hours." Margin="0,0,10,12"/>
+                            <WrapPanel>
+                                <TextBox x:Name="EditCenter" Width="218" MaxLength="19" VerticalAlignment="Center" Margin="0,0,10,7" AutomationProperties.Name="Incident center in site time"/>
+                                <Button x:Name="Rolling" Content="Rolling window" Padding="13,7" Margin="0,0,9,7"/>
+                                <Button x:Name="SqlPreset" Content="SQL retries" Padding="13,7" Margin="0,0,9,7"/>
+                                <Button x:Name="SetupPreset" Content="Setup" Padding="13,7" Margin="0,0,9,7"/>
+                                <Button x:Name="SpanPreset" Content="Both windows" Padding="13,7" Margin="0,0,9,7"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="PresetHint" Style="{DynamicResource Subtle}" Margin="0,0,0,12"/>
+                            <UniformGrid Columns="2" Margin="0,0,0,15">
+                                <StackPanel Margin="0,0,14,0">
+                                    <TextBlock Text="Site and client time zone" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditSiteZone" AutomationProperties.Name="Site time zone"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,0">
+                                    <TextBlock Text="SQL ERRORLOG time zone" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditSqlZone" AutomationProperties.Name="SQL time zone"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock Text="Collection limits" Style="{DynamicResource Section}"/>
+                            <UniformGrid Columns="4">
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="Lookback hours" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditHours" MaxLength="5" AutomationProperties.Name="Lookback hours"/>
+                                    <TextBlock Text="1–720" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="Minutes either side" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditMinutes" MaxLength="5" AutomationProperties.Name="Minutes either side"/>
+                                    <TextBlock Text="1–1440" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="Probe timeout (s)" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditTimeout" MaxLength="5" AutomationProperties.Name="Probe timeout (s)"/>
+                                    <TextBlock Text="2–60" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="File tail (MiB)" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditTailMB" MaxLength="5" AutomationProperties.Name="File tail (MiB)"/>
+                                    <TextBlock Text="1–64" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="SQL archives" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditArchives" MaxLength="5" AutomationProperties.Name="SQL archives"/>
+                                    <TextBlock Text="0–6" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="Events per log" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditEventLimit" MaxLength="5" AutomationProperties.Name="Events per log"/>
+                                    <TextBlock Text="10–5000" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,14,13">
+                                    <TextBlock Text="Matches per source" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditMatchLimit" MaxLength="5" AutomationProperties.Name="Matches per source"/>
+                                    <TextBlock Text="10–500" Style="{DynamicResource Subtle}"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock Style="{DynamicResource Subtle}" Text="Log limits apply per source. The report flags truncated samples and missing timestamps. Probe timeout applies to SQL, DNS, TCP and CIM. Event Viewer and file access use Windows timeouts."/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Identity comparison">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,18,23,18" MaxWidth="950" HorizontalAlignment="Left">
+                            <TextBlock Text="Compare the user and the site service" Style="{DynamicResource Section}"/>
+                            <TextBlock x:Name="CurrentUser" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                            <TextBlock Style="{DynamicResource Subtle}" Text="The current user’s SQL connection cannot establish that Site Component Manager can connect. A service using LocalSystem normally presents the site computer account to a remote SQL server."/>
+                            <TextBlock Text="1   Run live checks on the site server" FontWeight="SemiBold" Margin="0,18,0,5"/>
+                            <TextBlock TextWrapping="Wrap" Text="Confirm the SQL host, port, instance and database. Keep the user result open or save its evidence.json. For the closest comparison, use the same site server and collect both runs within a few minutes."/>
+                            <TextBlock Text="2   Collect a matching endpoint result" FontWeight="SemiBold" Margin="0,17,0,5"/>
+                            <TextBlock TextWrapping="Wrap" Text="Have the site owner run Invoke-SccmEndpointCheck.ps1 from a protected copy using an approved launcher already configured for the service account. The helper checks the local service identity first. It cannot elevate, extract credentials or create tasks."/>
+                            <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Text="The helper detects the SQL target from the site registry. For an override, save your settings and use Investigation → Export endpoint settings. Review the exported file before placing it beside the protected helper."/>
+                            <TextBlock Text="3   Compare evidence" FontWeight="SemiBold" Margin="0,17,0,5"/>
+                            <TextBlock TextWrapping="Wrap" Text="Return to the user result. Choose Compare endpoint and select the endpoint evidence.json. Verify the original login, client host, SQL instance and database. A separate driver test does not prove that the SCCM operation recovered."/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Border>
+        <DockPanel Grid.Row="2" Margin="0,15,0,0">
+            <Button x:Name="Redetect" Content="Detect again" DockPanel.Dock="Left" ToolTip="Reset this form to current local defaults. Cancel to discard."/>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button x:Name="CancelSettings" Content="Cancel" Margin="10,0"/>
+                <Button x:Name="SaveSettings" Style="{DynamicResource Primary}" Content="Save settings"/>
+            </StackPanel>
+            <TextBlock x:Name="Validation" Foreground="#A21D36" Margin="16,0,4,0" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </DockPanel>
+    </Grid>
+</UserControl>
