@@ -55,6 +55,10 @@ details p{margin-top:8px}
 .links{display:flex;flex-wrap:wrap;gap:6px 21px;margin-top:14px}
 .notes{padding:13px;background:#f5f8fa;border:1px dashed #91aeb7;margin-top:14px;border-radius:6px;white-space:pre-wrap;min-height:70px}
 footer{color:var(--soft);font-size:13px;padding-top:2px;padding-bottom:32px;overflow-wrap:anywhere}
+#performance{margin-top:22px;scroll-margin-top:100px}#performance>h3{font-size:20px}
+.metric{break-inside:avoid;overflow-wrap:anywhere}.metric summary{line-height:1.55}
+.metric svg{display:block;width:100%;max-height:135px;background:#f3f8f9;margin-top:9px;border-radius:7px}
+.metricTime{display:flex;justify-content:space-between;color:#486375;gap:12px;flex-wrap:wrap;font-size:12px;margin:6px 0}
 @media screen{tr[hidden]{display:none!important}}
 @media screen and (max-width:800px){main,nav>div,header>div,footer{padding-left:16px;padding-right:16px}.brand .doc{margin-left:0;width:100%}nav{position:static}nav>div{gap:0 16px}nav button{margin:0}.trail{grid-template-columns:1fr}.stop{border-left:0;border-top:1px solid var(--line)}section{padding:19px 17px;scroll-margin-top:4px}table,tbody,td,tr{display:block}thead{display:none}td{border:0;padding:4px 10px}tr{padding:11px 2px;border-bottom:1px solid var(--line)}tr:last-child{border:0}.step{grid-template-columns:30px 1fr;gap:10px}.num{width:29px;height:29px}.row{align-items:start}.find input,.find select{width:100%;flex:auto}.stats{display:grid;grid-template-columns:1fr 1fr}.stat{min-width:0}}
 @media print{@page{margin:14mm}body{background:white;font-size:10pt}main,header>div,footer{max-width:none;padding:0}header{background:white;color:var(--ink)}header p,.brand .doc,.tagline,.tagline span{color:var(--ink);background:white}h1{font-size:22pt}.tagline{margin-top:10px}.mark,nav,.find,.online{display:none}section{padding:12px 0;margin:8px 0;border:0;border-top:1px solid var(--line);border-radius:0}h2{break-after:avoid}tr,.step,.stop{break-inside:avoid}.grid{overflow:visible}td,th{font-size:9pt;padding:6px}.log{font-size:8pt}tr[hidden]{display:table-row!important}a{color:inherit}.notes{min-height:60px}}

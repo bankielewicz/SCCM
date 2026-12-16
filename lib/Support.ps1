@@ -1,6 +1,6 @@
 ﻿# Shared, non-interactive helpers. No dependency on the ConfigMgr console, SMO or SQLPS.
 $script:TriageHome = Split-Path -Parent $PSScriptRoot
-$script:TriageVersion = '1.1.0'
+$script:TriageVersion = '1.2.0'
 
 function Get-TriageAsset {
     param([string]$Name)
@@ -46,7 +46,7 @@ function Get-TriagePaths {
     $output = [IO.Path]::Combine($root,'output')
     $reports = [IO.Path]::Combine($root,'reports')
     $logs = [IO.Path]::Combine($root,'logs')
-    if ($Id -and $Id -cnotmatch '\A\d{8}-\d{6}Z-(?:Live|Files|Screenshots|Example|Endpoint|Comparison|Pair|Capture)-[a-f0-9]{8}\z') {
+    if ($Id -and $Id -cnotmatch '\A\d{8}-\d{6}Z-(?:Live|Files|Screenshots|Example|Endpoint|Comparison|Pair|Capture|Monitor)-[a-f0-9]{8}\z') {
         throw 'Invalid run ID. Only local run identifiers can be used as filenames.'
     }
     $directory = [IO.Path]::Combine($output,$Id)
@@ -161,6 +161,17 @@ function Get-TriageDefaults {
         PeerVm = ''
         SqlVm = ''
         HostEvents = $true
+        HostPerformance = $true
+        VmMetricMode = 'History and recent'
+        SiteEsxi = ''
+        PeerEsxi = ''
+        SqlEsxi = ''
+        VmReadyPct = 5
+        VmCpuPct = 90
+        VmDiskMs = 25
+        SqlSlowMs = 250
+        WatchSeconds = 60
+        WatchSql = $false
         SiteLogs = $logs
         SetupLogs = [IO.Path]::GetPathRoot([Environment]::SystemDirectory)
         ClientLogs = [IO.Path]::Combine($env:WINDIR,'CCM','Logs')
@@ -196,7 +207,7 @@ function Test-TriageLocalHost {
 function Assert-TriageSettings {
     param($Config)
     if ($Config.Focus -notin (@((Get-TriagePlaybooks).Name) + 'All areas')) { throw 'Choose a listed investigation area.' }
-    foreach ($name in 'SiteServer','SqlHost','SqlNode','PeerSite','DpServer','VCenter') {
+    foreach ($name in 'SiteServer','SqlHost','SqlNode','PeerSite','DpServer','VCenter','SiteEsxi','PeerEsxi','SqlEsxi') {
         $value = [string]$Config.$name
         if ((!$value -and $name -eq 'SiteServer') -or ($value -and (
             $value.Length -gt 253 -or $value -notmatch '^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$'))) {
@@ -219,6 +230,7 @@ function Assert-TriageSettings {
     }
     foreach ($number in @(
         @('Hours',1,720), @('Minutes',1,1440), @('Timeout',2,60), @('TailMB',1,64),
+        @('VmReadyPct',1,100), @('VmCpuPct',1,100), @('VmDiskMs',1,5000), @('SqlSlowMs',1,60000), @('WatchSeconds',20,300),
         @('XeSeconds',30,300), @('ClockTolerance',1,300), @('VCenterPort',1,65535), @('Archives',0,6), @('EventLimit',10,5000), @('MatchLimit',10,500)
     )) {
         $name = $number[0]
@@ -228,7 +240,7 @@ function Assert-TriageSettings {
         $Config.$name = [int]$Config.$name
     }
     if ($Config.LogLevel -cnotin 'Off','Normal','Verbose','Debug') { throw 'Choose Off, Normal, Verbose or Debug for logging.' }
-    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','TestOdbc','VmwareEnabled','HostEvents','RunInWindow','CheckClocks','XeAllHosts') {
+    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','TestOdbc','VmwareEnabled','HostEvents','HostPerformance','WatchSql','RunInWindow','CheckClocks','XeAllHosts') {
         if ($Config.$name -isnot [bool]) { throw "Check the value for $name." }
     }
     foreach ($name in 'SiteZone','SqlZone') { $null = [TimeZoneInfo]::FindSystemTimeZoneById($Config.$name) }

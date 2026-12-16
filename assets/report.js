@@ -1,4 +1,15 @@
 'use strict';
+let restoreMetrics = [];
+window.addEventListener('beforeprint', () => {
+    for (const item of document.querySelectorAll('details.metric:not([open])')) {
+        restoreMetrics.push(item);
+        item.open = true;
+    }
+});
+window.addEventListener('afterprint', () => {
+    for (const item of restoreMetrics) item.open = false;
+    restoreMetrics = [];
+});
 const table = document.getElementById('records');
 if (table) {
     const rows = Array.from(table.tBodies[0].rows);

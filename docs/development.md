@@ -33,9 +33,17 @@ The shorter equivalent is `.\tests\Invoke-Verification.ps1`. GitHub Actions runs
 
 Tests cover driver rules, clock uncertainty, service-context and HA comparisons, scoped DP checks, SQL and VMware CSVs, simulated PowerCLI calls and reviewed ZIP contents. For live acceptance use a lab vCenter with a valid certificate and read-only account. Verify the selected objects, host events, disconnect, an inaccessible guest and an unrelated DP. Independently validate the measured clocks and native ConfigMgr errors.
 
+### Receiver and performance checks
+
+The offline suite exercises plan changes, consent, receiver mismatches, missing controls, cancellation, CSV limits, VM movement, CPU ready normalization, interval boundaries, support data and chart rendering. It never creates a production event session.
+
+In a disposable SQL lab, verify the instance and identity on the **Run capture** tab. Test a 30-second capture with the tagged control, an early cancellation and closing the window mid-capture. Confirm removal of the newly named session in SQL after each test. Verify a mismatched receiver prevents execution. Compare the control with an independent login and review the exported CSV. During development a SQL Server 2025 LocalDB fixture returned the tagged login. A SQL Server 2019 LocalDB fixture missed even unfiltered login events. Recheck on the intended SQL Server build and transport. An absent control is inconclusive.
+
+For vCenter, compare a known UTC interval and current samples with the same metrics and rollup in vSphere. Include a recently migrated VM. Test the optional host override, a missing counter, a stopped watch and a watch with SQL timings disabled. Reopen the snapshot and compare the chart and report with the recorded samples.
+
 ## Rebuild the README images
 
-Use PowerShell on Windows with Segoe UI and Blender 5.x. These are design-time dependencies. The commands below use Blender 5.3 and replace the eleven PNGs in `design`.
+Use PowerShell on Windows with Segoe UI and Blender 5.x. These are design-time dependencies. The commands below use Blender 5.3 and replace the thirteen PNGs in `design`.
 
 ```powershell
 pwsh.exe -NoProfile -STA -File .\design\Export-Preview.ps1
@@ -45,7 +53,7 @@ $blender = Join-Path $env:ProgramFiles 'Blender Foundation\Blender 5.3\blender.e
 if ($LASTEXITCODE) { throw 'Blender render failed.' }
 ```
 
-The exporter lays out the real WPF controls with a synthetic case. Blender builds a separate scene for each view, including a window frame, lighting and an orthographic camera. Inspect all eleven PNGs at README width.
+The exporter lays out the real WPF controls with a synthetic case. Blender builds a separate scene for each view, including a window frame, lighting and an orthographic camera. Inspect all thirteen PNGs at README width.
 
 Publish only reviewed PNGs and source. The exporter omits Blender's path and timing metadata from the published PNGs. Raw frames, full renders and the editable Blender file remain under `output\previews`. These local files can retain machine-specific paths. Never commit exported runs, private settings, account names, real screenshots or reports.
 
@@ -53,6 +61,7 @@ Publish only reviewed PNGs and source. The exporter omits Blender's path and tim
 
 - `Start-SccmSqlTriage.ps1` and `Invoke-SccmEndpointCheck.ps1` are the two entry points.
 - `lib\Load.ps1` loads the shared functions. `Investigation.ps1` manages each run. `Windows.ps1`, `Connectivity.ps1`, `SqlDiagnostics.ps1` and `Evidence.ps1` collect evidence.
-- `Topology.ps1` and `SiteHealth.ps1` manage role scope, driver and HA prerequisites. `Clocks.ps1` estimates UTC offsets. `Trace.ps1` and `Virtualization.ps1` add bounded evidence. `ExtendedEvents.ps1` separates the generated DBA scripts from the GUI's parameterized read query. `SupportPackage.ps1` builds the reviewed projection separately from private reports.
+- `Topology.ps1` and `SiteHealth.ps1` manage role scope, driver and HA prerequisites. `Clocks.ps1` estimates UTC offsets. `Trace.ps1` and `Virtualization.ps1` add bounded evidence. `ExtendedEvents.ps1` generates the reviewed SQL and read query. `Capture.ps1` verifies the receiver, runs the approved batch and confirms cleanup. `SupportPackage.ps1` builds the reviewed projection separately from private reports.
+- `PerfCollector.ps1` reads VMware counters and times optional watch probes. `Performance.ps1` normalizes measurements and matches them to site symptoms. `PerfView.ps1` draws the desktop charts.
 - `Playbooks.ps1` classifies observations. `Analysis.ps1` builds recommendations and open questions. `Report.ps1` renders a self-contained report.
 - `assets`, `lib\View.ps1` and `lib\Window.ps1` define the desktop workflow. Keep PowerShell files UTF-8 with BOM for Windows PowerShell 5.1.

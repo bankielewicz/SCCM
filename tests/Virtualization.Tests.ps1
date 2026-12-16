@@ -11,6 +11,7 @@ BeforeAll {
         if ($PSCmdlet.ShouldProcess('Fixture')) { throw 'Missing mock' }
     }
     function Get-VM { [CmdletBinding()]param($Server,$Name) throw 'Missing mock' }
+    function Get-VMHost { [CmdletBinding()]param($Server,$Name) throw 'Missing mock' }
     function Get-VIEvent { [CmdletBinding()]param($Server,$Entity,$Start,$Finish) throw 'Missing mock' }
 }
 Describe 'Optional VMware evidence' {
@@ -25,6 +26,7 @@ Describe 'Optional VMware evidence' {
         $cfg.DpServer = 'dist.example.test'
         $cfg.VCenter = 'vc.example.test'
         $cfg.VmwareEnabled = $true
+        $cfg.VmMetricMode = 'Events only'
         $cfg.LogLevel = 'Off'
         $cfg.SiteZone = 'UTC'
         $cfg.Center = '2025-01-02 12:00:00'
@@ -71,6 +73,36 @@ Describe 'Optional VMware evidence' {
         $script:Context.Checks.Id | Should -Contain VmPlacement
         $script:Context.Records.Count | Should -Be 2
         $script:Context.Records.Detail -join ' ' | Should -Not -Match 'private sample'
+    }
+    It 'uses the same incident hosts for events and counters after a migration and skips the current host' {
+        $ctx = $script:Context
+        $ctx.Config.PeerSite = ''
+        $ctx.Config.PeerVm = ''
+        $ctx.Config.VmMetricMode = 'Incident history'
+        Mock Get-VMHost { [pscustomobject]@{ Name=$Name } }
+        Mock Get-VIEvent {
+            if ($Entity.Name -eq 'site') {
+                [pscustomobject]@{
+                    CreatedTime=[datetime]::new(2025,1,2,12,1,0,[DateTimeKind]::Utc)
+                    EventTypeId='DrsVmMigratedEvent'; Key=2
+                    SourceHost=@{Name='source'}; Host=@{Name='destination'}
+                }
+            } elseif ($Entity.Name -eq 'source') {
+                [pscustomobject]@{
+                    CreatedTime=[datetime]::new(2025,1,2,12,0,0,[DateTimeKind]::Utc)
+                    EventTypeId='HostStorageFailureEvent'; Key=3
+                }
+            }
+        }
+        Mock Read-TriageStatSet {}
+        Read-TriageVmware $ctx $script:FixtureCredential
+        $ctx.Records.Signal | Should -Contain 'VM storage'
+        $ctx.Records.Signal | Should -Contain 'VM migration'
+        Should -Invoke Get-VMHost -Times 2 -Exactly -ParameterFilter { $Server.Name -eq 'FixtureConnection' -and $Name -in 'source','destination' }
+        Should -Invoke Get-VIEvent -Times 2 -Exactly -ParameterFilter { $Entity.Name -in 'source','destination' }
+        Should -Invoke Get-VIEvent -Times 0 -ParameterFilter { $Entity.Name -eq 'ClusterNode' }
+        Should -Invoke Read-TriageStatSet -Times 2 -Exactly -ParameterFilter { $Kind -eq 'ESXi' -and $Entity.Name -in 'source','destination' }
+        Should -Invoke Disconnect-VIServer -Times 1 -Exactly
     }
     It 'does not load a provider without opt-in, credentials and a bounded window' {
         Read-TriageVmware $script:Context $null

@@ -37,6 +37,7 @@ function Get-TriageChoices {
     switch ($Field) {
         InstallState { 'Unknown','Prerequisite check failed','Preparation in progress','Installation in progress','Installation completed / Post Installation not started','Post Installation in progress','Post Installation failed','Post Installation completed' }
         NodeState { 'Not checked','Installing','Both OK','Warning or error' }
+        VmMetricMode { 'Events only','Incident history','Recent samples','History and recent' }
         SiteRole { 'Unconfirmed','Passive candidate','Passive site server','Active site server' }
         TraceScope { 'Unspecified','Login filter returned no rows','Login-filtered capture','No login filter' }
         RightsReview { 'Unverified','Verified by DBA','Discrepancy reported' }
@@ -45,7 +46,7 @@ function Get-TriageChoices {
 
 function Assert-TriageTopology {
     param($Config)
-    foreach ($field in 'SiteRole','TraceScope','RightsReview','InstallState','NodeState') {
+    foreach ($field in 'SiteRole','TraceScope','RightsReview','InstallState','NodeState','VmMetricMode') {
         if ($Config.$field -cnotin @(Get-TriageChoices $field)) { throw "Select a listed value for $field." }
     }
     if ($Config.TraceMarker -and $Config.TraceMarker -notmatch '^SCCM SQL Triage [0-9a-f]{8}$') {
@@ -100,6 +101,6 @@ function New-TriageTopology {
         ClockTolerance = $Config.ClockTolerance; Clocks = @()
         Build = ''; Domain = ''; DomainJoined = $null; Platform = ''; Driver = ''
         SqlAddresses = @(); SqlPort = ''; SqlAddress = ''; ClientAddress = ''; Authentication = ''
-        ListenerAlias = ''; Trace = $null; VmwareRequested = $Config.VmwareEnabled; VmFacts = @()
+        ListenerAlias = ''; Trace = $null; VmwareRequested = $Config.VmwareEnabled; VmFacts = @(); Performance = @(); Migrations = @()
     }
 }

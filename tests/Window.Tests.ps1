@@ -280,6 +280,162 @@ Describe 'SCCM desktop workflow' -Skip:($env:OS -ne 'Windows_NT' -or [Threading.
         Set-TriageReportState $ui
         $ui.Commands.CopyTag.IsEnabled | Should -BeFalse
     }
+    It 'resets receiver approval on navigation and keeps it disabled when verification is incomplete' {
+        $ui = $script:Ui
+        $ui.Config.SqlHost = 'db.example.test'
+        $ui.Config.SiteServer = 'site.example.test'
+        Mock Get-TriageXeReceiver { [pscustomobject]@{ Ready=$true; Receiver='receiver.example'; Node='mock'; Login='operator'; Port=1433 } }
+        Mock Start-TriageCapture { throw 'Unexpected execution' }
+        Invoke-TriageUiAction $ui ShowXe
+        $ui.RunXe.IsEnabled | Should -BeFalse
+        $ui.XeConsent.IsEnabled | Should -BeFalse
+        Invoke-TestButton $ui.VerifyXe
+        $ui.RunXe.IsEnabled | Should -BeFalse
+        $ui.XeReceiver.Text | Should -Match 'receiver.example'
+        $ui.XeConsent.IsChecked = $true
+        $ui.RunXe.IsEnabled | Should -BeTrue
+        Invoke-TestButton $ui.NewXe
+        $ui.RunXe.IsEnabled | Should -BeFalse
+        $ui.XeConsent.IsChecked | Should -BeFalse
+        Invoke-TestButton $ui.VerifyXe
+        $ui.XeConsent.IsChecked = $true
+        $ui.XeSession.Text = 'unrelated'
+        Invoke-TestButton $ui.RunXe
+        $ui.Status.Text | Should -Match 'different from the plan'
+        Invoke-TestButton $ui.CloseXe
+        $ui.XeVerified | Should -BeNullOrEmpty
+        Invoke-TriageUiAction $ui ShowXe
+        Mock Get-TriageXeReceiver { [pscustomobject]@{ Ready=$false; Missing='drop' } }
+        Invoke-TestButton $ui.VerifyXe
+        $ui.XeReceiver.Text | Should -Match 'drop'
+        $ui.RunXe.IsEnabled | Should -BeFalse
+        Should -Invoke Start-TriageCapture -Times 0
+    }
+    It 'offers the locally completed capture for a time-aligned review without applying settings or connecting' {
+        $ui = $script:Ui
+        $ui.Config.SiteZone = 'Eastern Standard Time'
+        $ui.Config.SiteServer = 'site.example.test'
+        $ui.Config.SqlHost = 'db.example.test'
+        $ui.Config.TraceScope = 'Login-filtered capture'
+        $ui.Config.Center = ''
+        $ui.Config.CsvFolder = ''
+        $ui.Config.VmwareEnabled = $false
+        $ctx = New-TriageContext $ui.Config Capture $null
+        $plan = New-TriageXePlan $ui.Config
+        $folder = Export-TriageXePlan $plan
+        $ctx.Config.TraceMarker = $plan.Tag
+        $state = [pscustomobject]@{
+            Context=$ctx; Plan=$plan; Verified=@{Receiver='db.example.test'}; Folder=$folder; Control=$true
+            SqlUtc=[datetime]::new(2025,1,2,12,0,0,[DateTimeKind]::Utc)
+        }
+        $rows = @([pscustomobject]@{
+            timestamp_utc='2025-01-02T12:02:00Z'; event_name='capture_summary'
+            receiving_instance='db.example.test'; capture_partial='False'
+        })
+        $result = Save-TriageCaptureResult $state $rows
+        Mock New-TriageConnection { throw 'Unexpected login' }
+        Mock Invoke-TriagePowerCli { throw 'Unexpected VMware call' }
+        $ui.LocalCapture = @{ Run=$result.Run; Name=$plan.Name; Start=$ctx.Window.Start; End=$ctx.Window.End; Tag=$plan.Tag }
+        Show-TriageReply $ui Capture @($result)
+        $ui.CaptureLink.Visibility.ToString() | Should -Be Visible
+        $ui.Commands.LinkXe.IsEnabled | Should -BeTrue
+        Invoke-TestButton $ui.LinkXe
+        $ui.SettingsTabs.SelectedItem | Should -Be $ui.TimeTab
+        $ui.EditCenter.Text | Should -Be '2025-01-02 07:01:00'
+        $ui.EditMinutes.Text | Should -Be '15'
+        $ui.EditCsvFolder.Text | Should -Be $folder
+        $ui.EditTraceMarker.Text | Should -Be $plan.Tag
+        $ui.EditTraceScope.SelectedItem | Should -Be 'No login filter'
+        $ui.EditVmwareEnabled.IsChecked | Should -BeFalse
+        $ui.Config.CsvFolder | Should -BeNullOrEmpty
+        Invoke-TestButton $ui.CancelSettings
+        $ui.Config.Center | Should -BeNullOrEmpty
+        $ui.Config.TraceScope | Should -Be 'Login-filtered capture'
+        Show-TriageResult $ui (Read-TriageSnapshot $result.Snapshot)
+        $ui.Commands.LinkXe.IsEnabled | Should -BeFalse
+        $ui.CaptureLink.Visibility.ToString() | Should -Be Collapsed
+        { Show-TriageCaptureWindow $ui } | Should -Throw '*this window*'
+        Should -Invoke New-TriageConnection -Times 0
+        Should -Invoke Invoke-TriagePowerCli -Times 0
+    }
+    It 'keeps recovery visible and does not close automatically when capture cleanup is unverified' {
+        $ui = $script:Ui
+        $ui.Config.SqlHost = 'db.example.test'
+        Mock Get-TriageXeReceiver { [pscustomobject]@{ Ready=$true; Receiver='receiver.example'; Node='mock'; Login='operator' } }
+        Mock Start-TriageCapture {
+            [pscustomobject]@{
+                Phase='Starting'; Verified=$Verified; Plan=$Plan; SessionId=0
+                Folder='fixture'; Cancel=$false; Confirmed=$false; Failure=''
+            }
+        }
+        Mock Update-TriageCapture { $Capture.Phase='Cancelled' }
+        Invoke-TriageUiAction $ui ShowXe
+        Invoke-TestButton $ui.VerifyXe
+        $ui.XeConsent.IsChecked = $true
+        Invoke-TestButton $ui.RunXe
+        $ui.Worker.Task | Should -Be 'Capture'
+        $ui.XeFooter.IsEnabled | Should -BeFalse
+        $ui.ClosePending = $true
+        Invoke-TestButton $ui.StopButton
+        $ui.Worker.Capture.Cancel | Should -BeTrue
+        Update-TriageWorker $ui
+        $ui.ClosePending | Should -BeFalse
+        $ui.XeReceiver.Text | Should -Match 'Removal unconfirmed'
+        $ui.RunXe.IsEnabled | Should -BeFalse
+        $ui.NewXe.IsEnabled | Should -BeTrue
+        $ui.Timer.IsEnabled | Should -BeFalse
+        $ui.Worker | Should -BeNullOrEmpty
+        Should -Invoke Start-TriageCapture -Times 1 -Exactly -ParameterFilter { $Approved -and $Control }
+    }
+    It 'draws the latency example, switches counters, and restores performance settings without a module' {
+        $ui = $script:Ui
+        $ui.Config.RunInWindow = $true
+        Mock Get-TriagePowerCliState { [pscustomobject]@{ Ready=$false; Detail='Fixture unavailable' } }
+        Mock New-TriageConnection { throw 'Unexpected SQL login' }
+        Mock Invoke-TriagePowerCli { throw 'Unexpected VMware call' }
+        Invoke-TriageUiAction $ui PerfExample
+        $ui.Results.SelectedItem | Should -Be $ui.PerfTab
+        $ui.PerfPicker.Items.Count | Should -Be 4
+        $ui.PerfChart.Children.Count | Should -BeGreaterThan 30
+        $ui.PerfFlag.Text | Should -Match 'overlaps'
+        $ui.PerfPicker.SelectedIndex = 2
+        $ui.PerfHeadline.Text | Should -Match 'CPU ready'
+        Invoke-TriageUiAction $ui WatchVm
+        $ui.SettingsTabs.SelectedItem | Should -Be $ui.VmTab
+        $ui.PowerCliState.Text | Should -Match 'unavailable'
+        $ui.SettingsTabs.SelectedItem = $ui.PerformanceSettings
+        $ui.EditVmMetricMode.SelectedItem = 'Recent samples'
+        $ui.EditVmReadyPct.Text = '0'
+        Invoke-TestButton $ui.SaveSettings
+        $ui.Validation.Text | Should -Match 'VmReadyPct'
+        $ui.EditVmReadyPct.Text = '7'
+        $ui.EditSiteEsxi.Text = 'history.example'
+        Invoke-TestButton $ui.SaveSettings
+        $ui.Config.VmReadyPct | Should -Be 7
+        $ui.Config.VmMetricMode | Should -Be 'Recent samples'
+        $ui.PerfTab.Visibility.ToString() | Should -Be 'Collapsed'
+        Should -Invoke New-TriageConnection -Times 0
+        Should -Invoke Invoke-TriagePowerCli -Times 0
+    }
+    It 'starts a watch only through a visible one-run sign-in, including when the incident window is historical' {
+        $ui = $script:Ui
+        $ui.Config.SiteServer='site.example.test'
+        $ui.Config.VCenter='vc.example.test'
+        $ui.Config.VmwareEnabled=$true
+        $ui.Config.WatchSql=$false
+        $ui.Config.Center='2025-01-02 12:00:00'
+        $ui.Config.Minutes=1200
+        Mock Get-TriagePowerCliState { [pscustomobject]@{ Ready=$true; Detail='Fixture' } }
+        Mock Invoke-TriagePowerCli { throw 'Unexpected live call' }
+        Invoke-TriageUiAction $ui WatchVm
+        $ui.VmTask | Should -Be 'Monitor'
+        $ui.VmDestination.Text | Should -Match 'SQL timing off'
+        $ui.SkipVm.Visibility.ToString() | Should -Be 'Collapsed'
+        Invoke-TestButton $ui.CancelVm
+        $ui.VmPassword.SecurePassword.Length | Should -Be 0
+        $ui.Worker | Should -BeNullOrEmpty
+        Should -Invoke Invoke-TriagePowerCli -Times 0
+    }
     It 'recovers from cancellation without replacing a previous result' {
         $ui = $script:Ui
         Invoke-TestButton $ui.ScreenshotButton

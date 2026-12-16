@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Opens the read-only SCCM SQL Triage desktop application, with no arguments.
+    Opens SCCM SQL Triage with no arguments. Server-side capture requires explicit approval.
 .DESCRIPTION
     Self-contained GUI generated from the reviewed PowerShell sources and assets.
     Edit lib/ or assets/ and rebuild with build/New-TriageLauncher.ps1.

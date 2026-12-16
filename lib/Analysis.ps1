@@ -210,7 +210,10 @@ function Get-TriageAnalysis {
     if ($Run.Mode -eq 'Capture' -and $Run.Topology.Trace) {
         $trace = $Run.Topology.Trace
         $Observations.Add("Capture includes $($trace.InWindow) events in the review window, $($trace.Probes) tagged diagnostic events and $($trace.Site) non-tool events naming the selected site host. A client-supplied host name alone cannot identify SCCM.")
-        if (!$errors.Count -and !$trace.Site) {
+        if (!$errors.Count -and $checks.ContainsKey('XeMarker')) {
+            $title = 'The control login is missing from the capture'
+            $summary = 'Check the tagged connection, receiving node, filter and dropped events. An empty site result is inconclusive until the control appears.'
+        } elseif (!$errors.Count -and !$trace.Site) {
             $title = 'No confirmed site activity in this capture'
             $summary = 'Check the instance, time range, host filter and marker. Reused connections and failures before login can leave no matching login event.'
         } elseif (!$errors.Count) {
@@ -276,6 +279,31 @@ function Get-TriageAnalysis {
         $actions.Add((New-TriageAction 'Investigator' 'Isolate the failing stage' $primary.Isolate))
     }
     Add-TriageRoleAdvice $Run $checks $actions $observations $retries
+    $performance = $Run.Topology.Performance
+    $hot = @($performance | Where-Object Alerts -gt 0)
+    if ($performance.Count) {
+        $observations.Add("Performance series measured $($performance.Count). Series reaching a review threshold $($hot.Count). Current SQL probe times describe this computer only.")
+        if ($hot.Count) {
+            $peak = $hot[0]
+            $observations.Add("$($peak.Role) $($peak.Kind) / $($peak.Label) peaked at $($peak.Peak) $($peak.Unit) at $($peak.PeakUtc). $($peak.Placement).")
+            $actions.Add((New-TriageAction 'Performance owner' 'Investigate the measured peak' "$($peak.Hint) Compare a known healthy window and identify which layer slowed first."))
+        }
+        $overlap = @($performance | Where-Object Overlap -gt 0)
+        if ($overlap.Count) {
+            $observations.Add("A site symptom or slow SQL probe occurred in a flagged VMware sample interval ending $($overlap[0].FirstOverlap). A rollup can hide short spikes. Check clocks and the VM location before drawing conclusions.")
+            $actions.Add((New-TriageAction 'VMware and SCCM' 'Validate the time overlap' 'Confirm where the VM ran, including vMotion, and compare the same interval with guest counters, SQL timing, storage events and adjacent healthy samples.'))
+        }
+    }
+    if ($Run.Mode -eq 'Example' -and $performance.Count) {
+        $title = 'Disk latency peaked during the site retry'
+        $summary = 'The guest and host both show higher latency. Confirm the VM location and the affected disk before attributing cause.'
+    }
+    if ($Run.Mode -eq 'Monitor') {
+        $title = if (!$performance.Count) { 'No usable performance samples' } elseif ($hot.Count) { 'Review the flagged performance intervals' } else { 'Review the live performance samples' }
+        $summary = 'The watch measures recent counters for selected guests and hosts. Check sample age, current placement and data gaps before attributing SCCM latency.'
+        $scope = 'Real-time VMware watch. Optional SQL timings use the current Windows identity on the GUI computer. No Extended Events session or SCCM service test is started.'
+        $actions.Insert(0,(New-TriageAction 'VMware owner' 'Confirm collection and placement' 'Inspect Performance for the sample window, compare the selected guest with its ESXi host, and review any gaps. Use Site and SQL for incident logs and historical counter collection.'))
+    }
     if ($gaps.Count) { $observations.Add("$($gaps.Count) incomplete, unavailable or skipped checks. See collection details for the limits of this result.") }
     $actions.Add((New-TriageAction 'Incident owner' 'Prove recovery' $primary.Verify))
 
@@ -300,6 +328,11 @@ function Get-TriageAnalysis {
         } else {
             $whys.Add((New-TriageWhy 'Test' 'Why did it happen at that time?' 'Compare the last healthy read with SQL restart or failover, DNS, certificate, service identity and setup history. Look for successful site reads after any proposed change.'))
         }
+    } elseif ($Run.Mode -eq 'Monitor') {
+        $whys.Add((New-TriageWhy 'Evidence' 'What did the watch measure?' "$title. Review the actual sample interval and UTC time."))
+        $whys.Add((New-TriageWhy 'Open' 'Why was SCCM slow?' 'Match an affected SCCM operation to SQL connection and response timings on the affected server.'))
+        $whys.Add((New-TriageWhy 'Test' 'Could host contention explain it?' 'Compare CPU ready, swap rates, disk latency and drops on the guest and host at that time.'))
+        $whys.Add((New-TriageWhy 'Open' 'Why did performance change?' 'Check historical placement, other workloads, snapshots, storage and network changes against a known healthy baseline.'))
     } else {
         $whys.Add((New-TriageWhy 'Evidence' 'Why was this case opened?' "$title. $summary"))
         $whys.Add((New-TriageWhy 'Test' 'Why did this stage fail?' $primary.Start))

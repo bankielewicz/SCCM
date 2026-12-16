@@ -50,6 +50,7 @@ function Update-TriageWindowProgress {
     param([int]$Percent, [string]$Message)
     $state = $script:TriageUI
     if (!$state.Worker) { return }
+    if ($state.Worker.Task -eq 'Monitor') { Show-TriageWatchFrame $state }
     $state.Progress.Value = $Percent
     if (!$state.Worker.Cancelled) { Set-TriageStatus $state $Message }
     if ($state.Window.IsLoaded) {
@@ -63,7 +64,8 @@ function Start-TriageWorker {
     param($Ui, [string]$Task, [string]$InputPath = '', [pscredential]$VmCredential = $null)
     if ($Ui.Worker) { return }
     $progress = [hashtable]::Synchronized(@{ Percent = 0; Message = 'Starting…'; Failure = '' })
-    if ($Ui.Config.RunInWindow) {
+    if ($Ui.Config.RunInWindow -or $Task -eq 'Monitor') {
+        if ($Task -eq 'Monitor') { $Ui.DisplayedRefresh = 0 }
         # Use the functions already loaded by the authorized launcher. No retry after a denial.
         $progress.Pump = { param($Percent,$Message) Update-TriageWindowProgress $Percent $Message }
         $Ui.Worker = [pscustomobject]@{ Task = $Task; Progress = $progress; Pipe = $null; Cancelled = $false }
@@ -78,6 +80,7 @@ function Start-TriageWorker {
             if ($Ui.Worker.Cancelled) { Set-TriageStatus $Ui 'Cancelled. Previous results remain available. Partial files may remain.' }
             else { Write-TriageUiError $Ui $_ }
         } finally {
+            if ($Task -eq 'Monitor') { $Ui.ActivityLabel.Text = 'DIAGNOSTICS' }
             $Ui.Worker = $null
             Set-TriageBusy $Ui $false
             if ($Ui.ClosePending) { $Ui.Window.Close() }
@@ -129,6 +132,11 @@ function Stop-TriageWorker {
     if (!$Ui.Worker -or $Ui.Worker.Cancelled) { return }
     $Ui.Worker.Cancelled = $true
     $Ui.StopButton.IsEnabled = $false
+    if ($Ui.Worker.Task -eq 'Capture') {
+        Set-TriageStatus $Ui 'Cancelling SQL capture and checking cleanup…'
+        Stop-TriageCapture $Ui.Worker.Capture
+        return
+    }
     Set-TriageStatus $Ui 'Cancelling after the current Windows or SQL call returns…'
     if ($Ui.Worker.Pipe) { $null = $Ui.Worker.Pipe.BeginStop($null,$null) }
 }
@@ -136,6 +144,10 @@ function Stop-TriageWorker {
 function Update-TriageWorker {
     param($Ui)
     $job = $Ui.Worker
+    if ($job.Task -eq 'Capture') {
+        try { Update-TriageXeWindow $Ui } catch { Write-TriageUiError $Ui $_ }
+        return
+    }
     if (!$job -or !$job.Pipe) { return }
     if (!$job.Async.IsCompleted) {
         $Ui.Progress.Value = $job.Progress.Percent
@@ -186,6 +198,8 @@ function Invoke-TriageUiAction {
     param($Ui, [string]$Action)
     try {
         switch ($Action) {
+            WatchVm { Show-TriageWatch $Ui }
+            PerfExample { Start-TriageWorker $Ui PerfExample }
             RunLive {
                 if (!(Show-TriageVmSignIn $Ui)) { Start-TriageWorker $Ui Live }
             }
@@ -195,12 +209,12 @@ function Invoke-TriageUiAction {
                 $secure = $Ui.VmPassword.SecurePassword
                 if (!$Ui.VmUser.Text.Trim() -or !$secure.Length) {
                     $secure.Dispose()
-                    Set-TriageStatus $Ui 'Enter both sign-in fields or choose Skip VMware.' -Problem
+                    Set-TriageStatus $Ui 'Enter both sign-in fields or cancel.' -Problem
                     return
                 }
                 $credential = [pscredential]::new($Ui.VmUser.Text.Trim(),$secure)
                 Close-TriageVmSignIn $Ui
-                Start-TriageWorker $Ui Live -VmCredential $credential
+                Start-TriageWorker $Ui $Ui.VmTask -VmCredential $credential
             }
             RefreshPowerCli { $Ui.PowerCliState.Text = (Get-TriagePowerCliState).Detail }
             CopyPowerCli {
@@ -228,6 +242,9 @@ function Invoke-TriageUiAction {
             }
             Pair { Open-TriageEvidence $Ui Pair }
             ShowXe { Show-TriageXeView $Ui }
+            VerifyXe { Show-TriageXeReceiver $Ui }
+            RunXe { Start-TriageXeWindow $Ui }
+            LinkXe { Show-TriageCaptureWindow $Ui }
             NewXe { Show-TriageXeView $Ui -NewPlan }
             CloseXe { Close-TriageXeView $Ui }
             SaveXe {
@@ -352,7 +369,7 @@ function New-TriageWindow {
     $ui.RuntimeTab.Add_GotFocus({
         if (!$script:TriageUI.RuntimeInfo.Text) { $script:TriageUI.RuntimeInfo.Text = Get-TriageExecutionInfo }
     })
-    foreach ($field in 'SiteRole','InstallState','NodeState','TraceScope','RightsReview') {
+    foreach ($field in 'SiteRole','InstallState','NodeState','TraceScope','RightsReview','VmMetricMode') {
         $ui["Edit$field"].ItemsSource = @(Get-TriageChoices $field)
     }
     $ui.SettingsTabs.Add_SelectionChanged({
@@ -381,7 +398,7 @@ function New-TriageWindow {
     }
     foreach ($button in 'CancelSettings','SaveSettings','Redetect','RefreshRuntime','Rolling','SqlPreset','SetupPreset','SpanPreset',
         'PickContentShare','PickDpLogs','PickCsvFolder','RefreshPowerCli','CopyPowerCli','CancelVm','SkipVm','ConnectVm',
-        'NewXe','SaveXe','LiveXe','FileXe','CloseXe',
+        'NewXe','SaveXe','LiveXe','FileXe','CloseXe','VerifyXe','RunXe','LinkXe',
         'CloseSupport','SaveSupport','CopyPrompt','PickSiteLogs','PickSetupLogs','PickSqlLogs','PickClientLogs','PickClientSetup','PickTaskLogs','PickEventFiles') {
         $bindings[$button] = $button
     }
@@ -414,6 +431,12 @@ function New-TriageWindow {
             Show-TriagePlan $state
         }
     })
+    $ui.PerfPicker.Add_SelectionChanged({ Show-TriagePerfPlot $script:TriageUI })
+    $ui.XeConsent.Add_Checked({
+        $state = $script:TriageUI
+        $state.RunXe.IsEnabled = [bool]($state.XeVerified.Ready -and !$state.Worker -and !$state.XeUsed)
+    })
+    $ui.XeConsent.Add_Unchecked({ $script:TriageUI.RunXe.IsEnabled = $false })
     $ui.ShareConsent.Add_Checked({ $script:TriageUI.SaveSupport.IsEnabled = $true })
     $ui.ShareConsent.Add_Unchecked({ $script:TriageUI.SaveSupport.IsEnabled = $false })
     $ui.CheckFilter.Add_TextChanged({ Set-TriageCheckFilter $script:TriageUI })

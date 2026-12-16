@@ -11,7 +11,7 @@
 $ErrorActionPreference = 'Stop'
 $script:TriageHome = $PSScriptRoot
 
-$script:TriageVersion = '1.1.0'
+$script:TriageVersion = '1.2.0'
 
 function Get-TriageTime {
     param([datetime]$Date = [datetime]::UtcNow)
@@ -49,7 +49,7 @@ function Get-TriagePaths {
     $output = [IO.Path]::Combine($root,'output')
     $reports = [IO.Path]::Combine($root,'reports')
     $logs = [IO.Path]::Combine($root,'logs')
-    if ($Id -and $Id -cnotmatch '\A\d{8}-\d{6}Z-(?:Live|Files|Screenshots|Example|Endpoint|Comparison|Pair|Capture)-[a-f0-9]{8}\z') {
+    if ($Id -and $Id -cnotmatch '\A\d{8}-\d{6}Z-(?:Live|Files|Screenshots|Example|Endpoint|Comparison|Pair|Capture|Monitor)-[a-f0-9]{8}\z') {
         throw 'Invalid run ID. Only local run identifiers can be used as filenames.'
     }
     $directory = [IO.Path]::Combine($output,$Id)
@@ -164,6 +164,17 @@ function Get-TriageDefaults {
         PeerVm = ''
         SqlVm = ''
         HostEvents = $true
+        HostPerformance = $true
+        VmMetricMode = 'History and recent'
+        SiteEsxi = ''
+        PeerEsxi = ''
+        SqlEsxi = ''
+        VmReadyPct = 5
+        VmCpuPct = 90
+        VmDiskMs = 25
+        SqlSlowMs = 250
+        WatchSeconds = 60
+        WatchSql = $false
         SiteLogs = $logs
         SetupLogs = [IO.Path]::GetPathRoot([Environment]::SystemDirectory)
         ClientLogs = [IO.Path]::Combine($env:WINDIR,'CCM','Logs')
@@ -199,7 +210,7 @@ function Test-TriageLocalHost {
 function Assert-TriageSettings {
     param($Config)
     if ($Config.Focus -notin (@((Get-TriagePlaybooks).Name) + 'All areas')) { throw 'Choose a listed investigation area.' }
-    foreach ($name in 'SiteServer','SqlHost','SqlNode','PeerSite','DpServer','VCenter') {
+    foreach ($name in 'SiteServer','SqlHost','SqlNode','PeerSite','DpServer','VCenter','SiteEsxi','PeerEsxi','SqlEsxi') {
         $value = [string]$Config.$name
         if ((!$value -and $name -eq 'SiteServer') -or ($value -and (
             $value.Length -gt 253 -or $value -notmatch '^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$'))) {
@@ -222,6 +233,7 @@ function Assert-TriageSettings {
     }
     foreach ($number in @(
         @('Hours',1,720), @('Minutes',1,1440), @('Timeout',2,60), @('TailMB',1,64),
+        @('VmReadyPct',1,100), @('VmCpuPct',1,100), @('VmDiskMs',1,5000), @('SqlSlowMs',1,60000), @('WatchSeconds',20,300),
         @('XeSeconds',30,300), @('ClockTolerance',1,300), @('VCenterPort',1,65535), @('Archives',0,6), @('EventLimit',10,5000), @('MatchLimit',10,500)
     )) {
         $name = $number[0]
@@ -231,7 +243,7 @@ function Assert-TriageSettings {
         $Config.$name = [int]$Config.$name
     }
     if ($Config.LogLevel -cnotin 'Off','Normal','Verbose','Debug') { throw 'Choose Off, Normal, Verbose or Debug for logging.' }
-    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','TestOdbc','VmwareEnabled','HostEvents','RunInWindow','CheckClocks','XeAllHosts') {
+    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','TestOdbc','VmwareEnabled','HostEvents','HostPerformance','WatchSql','RunInWindow','CheckClocks','XeAllHosts') {
         if ($Config.$name -isnot [bool]) { throw "Check the value for $name." }
     }
     foreach ($name in 'SiteZone','SqlZone') { $null = [TimeZoneInfo]::FindSystemTimeZoneById($Config.$name) }
@@ -345,6 +357,7 @@ function Get-TriageChoices {
     switch ($Field) {
         InstallState { 'Unknown','Prerequisite check failed','Preparation in progress','Installation in progress','Installation completed / Post Installation not started','Post Installation in progress','Post Installation failed','Post Installation completed' }
         NodeState { 'Not checked','Installing','Both OK','Warning or error' }
+        VmMetricMode { 'Events only','Incident history','Recent samples','History and recent' }
         SiteRole { 'Unconfirmed','Passive candidate','Passive site server','Active site server' }
         TraceScope { 'Unspecified','Login filter returned no rows','Login-filtered capture','No login filter' }
         RightsReview { 'Unverified','Verified by DBA','Discrepancy reported' }
@@ -353,7 +366,7 @@ function Get-TriageChoices {
 
 function Assert-TriageTopology {
     param($Config)
-    foreach ($field in 'SiteRole','TraceScope','RightsReview','InstallState','NodeState') {
+    foreach ($field in 'SiteRole','TraceScope','RightsReview','InstallState','NodeState','VmMetricMode') {
         if ($Config.$field -cnotin @(Get-TriageChoices $field)) { throw "Select a listed value for $field." }
     }
     if ($Config.TraceMarker -and $Config.TraceMarker -notmatch '^SCCM SQL Triage [0-9a-f]{8}$') {
@@ -408,7 +421,7 @@ function New-TriageTopology {
         ClockTolerance = $Config.ClockTolerance; Clocks = @()
         Build = ''; Domain = ''; DomainJoined = $null; Platform = ''; Driver = ''
         SqlAddresses = @(); SqlPort = ''; SqlAddress = ''; ClientAddress = ''; Authentication = ''
-        ListenerAlias = ''; Trace = $null; VmwareRequested = $Config.VmwareEnabled; VmFacts = @()
+        ListenerAlias = ''; Trace = $null; VmwareRequested = $Config.VmwareEnabled; VmFacts = @(); Performance = @(); Migrations = @()
     }
 }
 
@@ -803,6 +816,9 @@ function Test-TriageCatalog {
             $timeWatch = [Diagnostics.Stopwatch]::StartNew()
             $session = Get-TriageSqlSession $connection $cfg.Timeout
             $timeWatch.Stop()
+            if ($Context.Mode -eq 'Live') {
+                Add-TriageSqlTiming $Context $Kind $timeStart $elapsed $timeWatch.Elapsed.TotalMilliseconds
+            }
             if (!$session -or $session.Catalog -ne $catalog) { throw 'The requested database could not be verified.' }
             $identity = $session.LoginName
             $details = "$identity / $($session.Authentication) / $($session.InstanceName) / $catalog / $($session.Transport) $($session.LocalPort) / $elapsed ms"
@@ -1133,7 +1149,10 @@ function Get-TriageAnalysis {
     if ($Run.Mode -eq 'Capture' -and $Run.Topology.Trace) {
         $trace = $Run.Topology.Trace
         $Observations.Add("Capture includes $($trace.InWindow) events in the review window, $($trace.Probes) tagged diagnostic events and $($trace.Site) non-tool events naming the selected site host. A client-supplied host name alone cannot identify SCCM.")
-        if (!$errors.Count -and !$trace.Site) {
+        if (!$errors.Count -and $checks.ContainsKey('XeMarker')) {
+            $title = 'The control login is missing from the capture'
+            $summary = 'Check the tagged connection, receiving node, filter and dropped events. An empty site result is inconclusive until the control appears.'
+        } elseif (!$errors.Count -and !$trace.Site) {
             $title = 'No confirmed site activity in this capture'
             $summary = 'Check the instance, time range, host filter and marker. Reused connections and failures before login can leave no matching login event.'
         } elseif (!$errors.Count) {
@@ -1199,6 +1218,31 @@ function Get-TriageAnalysis {
         $actions.Add((New-TriageAction 'Investigator' 'Isolate the failing stage' $primary.Isolate))
     }
     Add-TriageRoleAdvice $Run $checks $actions $observations $retries
+    $performance = $Run.Topology.Performance
+    $hot = @($performance | Where-Object Alerts -gt 0)
+    if ($performance.Count) {
+        $observations.Add("Performance series measured $($performance.Count). Series reaching a review threshold $($hot.Count). Current SQL probe times describe this computer only.")
+        if ($hot.Count) {
+            $peak = $hot[0]
+            $observations.Add("$($peak.Role) $($peak.Kind) / $($peak.Label) peaked at $($peak.Peak) $($peak.Unit) at $($peak.PeakUtc). $($peak.Placement).")
+            $actions.Add((New-TriageAction 'Performance owner' 'Investigate the measured peak' "$($peak.Hint) Compare a known healthy window and identify which layer slowed first."))
+        }
+        $overlap = @($performance | Where-Object Overlap -gt 0)
+        if ($overlap.Count) {
+            $observations.Add("A site symptom or slow SQL probe occurred in a flagged VMware sample interval ending $($overlap[0].FirstOverlap). A rollup can hide short spikes. Check clocks and the VM location before drawing conclusions.")
+            $actions.Add((New-TriageAction 'VMware and SCCM' 'Validate the time overlap' 'Confirm where the VM ran, including vMotion, and compare the same interval with guest counters, SQL timing, storage events and adjacent healthy samples.'))
+        }
+    }
+    if ($Run.Mode -eq 'Example' -and $performance.Count) {
+        $title = 'Disk latency peaked during the site retry'
+        $summary = 'The guest and host both show higher latency. Confirm the VM location and the affected disk before attributing cause.'
+    }
+    if ($Run.Mode -eq 'Monitor') {
+        $title = if (!$performance.Count) { 'No usable performance samples' } elseif ($hot.Count) { 'Review the flagged performance intervals' } else { 'Review the live performance samples' }
+        $summary = 'The watch measures recent counters for selected guests and hosts. Check sample age, current placement and data gaps before attributing SCCM latency.'
+        $scope = 'Real-time VMware watch. Optional SQL timings use the current Windows identity on the GUI computer. No Extended Events session or SCCM service test is started.'
+        $actions.Insert(0,(New-TriageAction 'VMware owner' 'Confirm collection and placement' 'Inspect Performance for the sample window, compare the selected guest with its ESXi host, and review any gaps. Use Site and SQL for incident logs and historical counter collection.'))
+    }
     if ($gaps.Count) { $observations.Add("$($gaps.Count) incomplete, unavailable or skipped checks. See collection details for the limits of this result.") }
     $actions.Add((New-TriageAction 'Incident owner' 'Prove recovery' $primary.Verify))
 
@@ -1223,6 +1267,11 @@ function Get-TriageAnalysis {
         } else {
             $whys.Add((New-TriageWhy 'Test' 'Why did it happen at that time?' 'Compare the last healthy read with SQL restart or failover, DNS, certificate, service identity and setup history. Look for successful site reads after any proposed change.'))
         }
+    } elseif ($Run.Mode -eq 'Monitor') {
+        $whys.Add((New-TriageWhy 'Evidence' 'What did the watch measure?' "$title. Review the actual sample interval and UTC time."))
+        $whys.Add((New-TriageWhy 'Open' 'Why was SCCM slow?' 'Match an affected SCCM operation to SQL connection and response timings on the affected server.'))
+        $whys.Add((New-TriageWhy 'Test' 'Could host contention explain it?' 'Compare CPU ready, swap rates, disk latency and drops on the guest and host at that time.'))
+        $whys.Add((New-TriageWhy 'Open' 'Why did performance change?' 'Check historical placement, other workloads, snapshots, storage and network changes against a known healthy baseline.'))
     } else {
         $whys.Add((New-TriageWhy 'Evidence' 'Why was this case opened?' "$title. $summary"))
         $whys.Add((New-TriageWhy 'Test' 'Why did this stage fail?' $primary.Start))
@@ -1265,7 +1314,7 @@ function New-TriageContext {
         SiteZone = $zone.Id; SqlZone = $sqlZone.Id; Inputs = @(); Checks = @(); Records = @()
         Endpoint = $null; Case = $null; Analysis = $null; Pair = $null
         Topology = if ($Mode -notin 'Screenshots','Example') { New-TriageTopology $Config } else { $null }
-        ProbeTag = if ($Mode -in 'Live','Endpoint') { Get-TriageProbeTag $id } else { '' }
+        ProbeTag = if ($Mode -in 'Live','Endpoint','Monitor') { Get-TriageProbeTag $id } else { '' }
     }
     $scopes = Get-TriageScopes $Config.Focus
     $context = [pscustomobject]@{
@@ -1274,6 +1323,7 @@ function New-TriageContext {
         Window = $window; SiteZone = $zone; SqlZone = $sqlZone; Node = $node; Run = $run; Sid = $sid
         SqlScope = $scopes.Sql; SiteScope = $scopes.Site; ClientScope = $scopes.Client; LogQueried = $false
         HaScope = $scopes.Ha; DistributionScope = $scopes.Distribution; ContentHits = 0
+        PowerCliSpace = $null; Perf = @{}; PerfIssues = @{}; PerfTypes = @{}; PerfSeen = @{}; Placement = @{}
         Checks = [Collections.Generic.List[object]]::new(); Records = [Collections.Generic.List[object]]::new()
     }
     Write-TriageLog $context Normal "SCCM SQL Triage $script:TriageVersion | $id | PowerShell $($PSVersionTable.PSVersion)"
@@ -1284,6 +1334,7 @@ function New-TriageContext {
 function Complete-TriageRun {
     param($Context)
     Set-TriageProgress $Context 93 'Connecting the evidence and preparing guidance'
+    if ($Context.Perf.Count -or $Context.PerfIssues.Count) { Complete-TriagePerformance $Context }
     if ($Context.LogProblem) {
         Add-TriageCheck $Context LogWriter 'Script logging' Warning $Context.LogProblem 'Verify output permissions and available space.' Coverage
     }

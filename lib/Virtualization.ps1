@@ -1,5 +1,63 @@
 ﻿# The optional collector has an explicit target list. Never infer a VM from a SQL
 # listener or send a distribution point to vCenter.
+# The desktop keeps one dedicated PowerCLI runspace from import to disconnect.
+# Only fixed commands and typed parameters cross the boundary. No SCCM scripts
+# are reloaded, and neither the module nor sign-in runs during application startup.
+function Invoke-TriagePowerCli {
+    param($Context,
+        [ValidateSet('Import-Module','Get-PowerCLIConfiguration','Connect-VIServer','Disconnect-VIServer','Get-VM','Get-VMHost','Get-VIEvent','Get-StatType','Get-Stat')]
+        [string]$Name,[hashtable]$Parameters = @{},[int]$Limit = 0)
+    $Parameters.ErrorAction = 'Stop'
+    if (!$Context.PowerCliSpace) {
+        # The optional background host already owns a separate runspace.
+        if ($Limit) { & $Name @Parameters | Select-Object -First $Limit }
+        else { & $Name @Parameters }
+        return
+    }
+    $pipe = [powershell]::Create()
+    $stop = $null
+    try {
+        $pipe.Runspace = $Context.PowerCliSpace
+        $null = $pipe.AddCommand($Name).AddParameters($Parameters)
+        if ($Limit) { $null = $pipe.AddCommand('Select-Object').AddParameter('First',$Limit) }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $async = $pipe.BeginInvoke()
+        while (!$async.AsyncWaitHandle.WaitOne(150)) {
+            $notice = "$Name  ·  $([int]$watch.Elapsed.TotalSeconds) s"
+            if ($Name -eq 'Import-Module') { $notice = "Loading PowerCLI  ·  $([int]$watch.Elapsed.TotalSeconds) s. Check the PowerShell console for prompts." }
+            try { & $Context.Progress.Pump $Context.Progress.Percent $notice }
+            catch [OperationCanceledException] {
+                if (!$stop) {
+                    $stop = $_.Exception
+                    # Finish sign-in so the caller can disconnect the exact session.
+                    if ($Name -notin 'Connect-VIServer','Disconnect-VIServer' -and !$async.IsCompleted) {
+                        try { $null = $pipe.BeginStop($null,$null) } catch { Write-TriageLog $Context Debug 'PowerCLI call already ended.' }
+                    }
+                }
+            }
+        }
+        if ($stop -and $Name -notin 'Connect-VIServer','Disconnect-VIServer') { throw $stop }
+        $reply = $pipe.EndInvoke($async)
+        if ($pipe.HadErrors) { throw 'PowerCLI returned an error.' }
+        foreach ($item in $reply) { $item }
+    } finally { $pipe.Dispose() }
+}
+
+function Open-TriagePowerCliSpace {
+    param($Context)
+    if (!$Context.Progress.Pump) { return }
+    $space = [runspacefactory]::CreateRunspace($Host)
+    try {
+        $space.ApartmentState = 'STA'
+        $space.ThreadOptions = 'ReuseThread'
+        $space.Open()
+        $Context.PowerCliSpace = $space
+    } catch {
+        $space.Dispose()
+        throw
+    }
+}
+
 function Get-TriagePowerCliState {
     $core = Get-Module -ListAvailable -Name VMware.VimAutomation.Core -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
     $bundle = Get-Module -ListAvailable -Name VCF.PowerCLI,VMware.PowerCLI -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
@@ -79,22 +137,26 @@ function Read-TriageVmEvents {
     try {
         # PowerCLI ignores MaxSamples with both Start and Finish. Bound the
         # time interval before connecting and stop the pipeline at limit + 1.
-        $items = @(Get-VIEvent -Server $Server -Entity $Entity -Start $Context.Window.Start -Finish $Context.Window.End -ErrorAction Stop | Select-Object -First ($limit + 1))
-        foreach ($event in $items) {
+        $items = @(Invoke-TriagePowerCli $Context 'Get-VIEvent' @{
+            Server = $Server; Entity = $Entity; Start = $Context.Window.Start.ToLocalTime(); Finish = $Context.Window.End.ToLocalTime()
+        } ($limit + 1))
+        foreach ($eventItem in $items) {
             if ($bucket.Read -ge $limit) { $bucket.Partial = $true; break }
             $bucket.Read++
-            $kind = $event.GetType().Name
-            if ($event.EventTypeId) { $kind = $event.EventTypeId }
-            if ($HostOnly -and $event.Vm) { continue }
-            if (!$event.CreatedTime) { $bucket.Undated++; continue }
-            $when = ([datetime]$event.CreatedTime).ToUniversalTime()
-            $signal = Get-TriageVmSignal "$kind $($event.FullFormattedMessage)" $event.Severity -HostOnly:$HostOnly
+            $kind = $eventItem.GetType().Name
+            if ($eventItem.EventTypeId) { $kind = $eventItem.EventTypeId }
+            if ($HostOnly -and $eventItem.Vm) { continue }
+            if (!$eventItem.CreatedTime) { $bucket.Undated++; continue }
+            $when = ([datetime]$eventItem.CreatedTime).ToUniversalTime()
+            if (!$HostOnly) { Add-TriageVmMove $Context $eventItem $Role $kind $when }
+            $signal = Get-TriageVmSignal "$kind $($eventItem.FullFormattedMessage)" $eventItem.Severity -HostOnly:$HostOnly
             if (!$signal) { continue }
-            $key = if ([string]$event.Key -match '^\d+$') { "Event $($event.Key)" } else { 'vCenter' }
+            $key = if ([string]$eventItem.Key -match '^\d+$') { "Event $($eventItem.Key)" } else { 'vCenter' }
             Add-TriageRecord $Context $bucket $when $signal "$Role / $signal" $key
         }
         Complete-TriageBucket $Context $bucket 'Time overlap is a lead only. Verify the task, affected guest and original event in vCenter.'
     } catch {
+        if ($_.Exception -is [OperationCanceledException]) { throw }
         Add-TriageCheck $Context "VmEvents.$Role" "$Role event history" Unknown 'PowerCLI could not read this event interval.' 'Review vCenter event access, clock, retention and the selected window. Use VmEvents.csv if needed.' Coverage
     }
 }
@@ -102,7 +164,7 @@ function Read-TriageVmEvents {
 function Get-TriageVmInventory {
     param($Context,$Server,$Target,$SeenHosts)
     $role = $Target.Role
-    $rows = @(Get-VM -Name $Target.Name -Server $Server -ErrorAction Stop | Where-Object { $_.Name -eq $Target.Name })
+    $rows = @(Invoke-TriagePowerCli $Context 'Get-VM' @{Name=$Target.Name; Server=$Server} 3 | Where-Object { $_.Name -eq $Target.Name })
     if ($rows.Count -ne 1) {
         Add-TriageCheck $Context "Vm.$role" "$role VM" Unknown "Found $($rows.Count) exact matches. No VM selected." 'Verify the vCenter inventory name and permissions. Duplicate inventory names are ambiguous.' Coverage
         return
@@ -118,31 +180,53 @@ function Get-TriageVmInventory {
     if ($power -ne 'PoweredOn' -or $consolidate -or $heartbeat -in 'red','yellow' -or $toolsState -eq 'guestToolsNotRunning') { $state = 'Warning' }
     $Context.Run.Topology.VmFacts += @([pscustomobject]@{
         Role = $role; Name = $Target.Name; Host = $hostNode.Name; Power = $power
-        Heartbeat = $heartbeat; Tools = $toolsState; Consolidation = $consolidate
+        Heartbeat = $heartbeat; Tools = $toolsState; Consolidation = $consolidate; Cpus = [int]$vm.NumCpu
     })
     Add-TriageCheck $Context "Vm.$role" "$role VM now" $state "$($Target.Name) / $($hostNode.Name) / $power / Tools $toolsState / heartbeat $heartbeat / consolidation needed $consolidate" 'Current placement and health can differ from the incident. Review historical events and confirm the guest name. No VM operations are performed.' VMware
     Read-TriageVmEvents $Context $Server $vm $role
-    if ($Context.Config.HostEvents -and $hostNode -and $hostNode.Name -and !$SeenHosts[$hostNode.Name]) {
-        $SeenHosts[$hostNode.Name] = $true
-        Read-TriageVmEvents $Context $Server $hostNode "$role ESXi" -HostOnly
+    # Resolve the same scoped host candidates for events and historical
+    # performance. The VM's current host might not have served it then.
+    $historyHosts = $null
+    if ($Context.Config.HostEvents) {
+        $historyHosts = @(Get-TriageHistoryHost $Context $Server $vm $role)
+        $index = 0
+        foreach ($candidate in $historyHosts) {
+            $index++
+            $name = [string]$candidate.Object.Name
+            $label = "$role ESXi $index"
+            $details = "$name / $($candidate.Why)."
+            if (!$SeenHosts[$name]) {
+                $SeenHosts[$name] = $label
+                Read-TriageVmEvents $Context $Server $candidate.Object $label -HostOnly
+            } else {
+                $details += " Shared host events appear under $($SeenHosts[$name])."
+            }
+            Add-TriageCheck $Context "EsxiEvents.$role.$index" "$label event source" Info $details 'Confirm residency at each alert time. Host events can affect other workloads. See the timeline and collection coverage.' VMware
+        }
     }
+    if ($hostNode.Name -and $Context.Config.HostPerformance -and $Context.Config.VmMetricMode -ne 'Events only') {
+        $status = if ([string]$hostNode.ConnectionState -in 'NotResponding','Disconnected','Maintenance') { 'Warning' } else { 'Info' }
+        Add-TriageCheck $Context "Esxi.$role" "$role ESXi host now" $status "$($hostNode.Name) / state $($hostNode.ConnectionState) / version $($hostNode.Version) / build $($hostNode.Build)." 'Verify placement during the incident. Review migrations and use an incident host override if needed.' VMware
+    }
+    Read-TriageVmPerformance $Context $Server $vm $role $historyHosts
 }
 
 function Read-TriageVmware {
     param($Context,[pscredential]$Credential)
     $cfg = $Context.Config
-    if (!$cfg.VmwareEnabled -or !$Context.SqlScope -or $Context.Mode -ne 'Live') { return }
+    if (!$cfg.VmwareEnabled -or !$Context.SqlScope -or $Context.Mode -notin 'Live','Monitor') { return }
     $state = Get-TriagePowerCliState
     $targets = @(Get-TriageVmTargets $cfg)
-    $next = 'Review Settings > VMware. Use PowerShell 7.4+ and an approved PowerCLI installation or import VmEvents.csv without PowerCLI.'
+    $next = 'Review Settings > VMware. Use PowerShell 7.4+ and an approved PowerCLI installation or review VmEvents.csv and VmPerformance.csv offline.'
     if (!$state.Ready -or !$cfg.VCenter -or !$targets.Count -or !$Credential -or ($Context.Window.End - $Context.Window.Start).TotalHours -gt 24) {
         Add-TriageCheck $Context PowerCLI 'Optional vCenter review' Skipped "$($state.Detail) A named vCenter, selected VM, window up to 24 hours and interactive sign-in are required." $next Coverage
         return
     }
     $server = $null
     try {
-        Import-Module VMware.VimAutomation.Core -ErrorAction Stop -WarningAction SilentlyContinue
-        $settings = @(Get-PowerCLIConfiguration -ErrorAction Stop)
+        Open-TriagePowerCliSpace $Context
+        $null = Invoke-TriagePowerCli $Context 'Import-Module' @{ Name='VMware.VimAutomation.Core'; WarningAction='SilentlyContinue' }
+        $settings = @(Invoke-TriagePowerCli $Context 'Get-PowerCLIConfiguration')
         $unsafe = @($settings | Where-Object {
             !$_.PSObject.Properties['InvalidCertificateAction'] -or [string]$_.InvalidCertificateAction -notin '','Unset','Fail'
         })
@@ -150,8 +234,14 @@ function Read-TriageVmware {
             Add-TriageCheck $Context PowerCLI 'PowerCLI trust settings' Skipped 'Could not confirm certificate errors fail closed at each PowerCLI scope.' 'Have the VMware team verify vCenter trust and the PowerCLI certificate policy. No settings were changed.' Coverage
             return
         }
-        $server = Connect-VIServer -Server $cfg.VCenter -Port $cfg.VCenterPort -Protocol https -Credential $Credential -NotDefault -ErrorAction Stop -WarningAction SilentlyContinue
+        $server = Invoke-TriagePowerCli $Context 'Connect-VIServer' @{
+            Server=$cfg.VCenter; Port=$cfg.VCenterPort; Protocol='https'; Credential=$Credential; NotDefault=$true; WarningAction='SilentlyContinue'
+        }
         if (!$server -or @($server).Count -ne 1) { throw 'Expected one vCenter connection.' }
+        if ($Context.Mode -eq 'Monitor') {
+            Start-TriageVmWatch $Context $server $targets
+            return
+        }
         $seen = @{}
         foreach ($target in $targets) {
             if (@($targets | Where-Object Name -eq $target.Name).Count -gt 1) {
@@ -160,7 +250,9 @@ function Read-TriageVmware {
             }
             Set-TriageProgress $Context 50 "Reading $($target.Role) VM health and events"
             try { Get-TriageVmInventory $Context $server $target $seen }
-            catch { Add-TriageCheck $Context ("Vm." + $target.Role) "$($target.Role) VM" Unknown 'Unable to read this specific VM.' 'Confirm exact inventory name and read access in vCenter.' Coverage }
+            catch {
+                if ($_.Exception -is [OperationCanceledException]) { throw }
+                Add-TriageCheck $Context ("Vm." + $target.Role) "$($target.Role) VM" Unknown 'Unable to read this specific VM.' 'Confirm exact inventory name and read access in vCenter.' Coverage }
         }
         $siteVm = $Context.Run.Topology.VmFacts | Where-Object Role -eq 'Site'
         $peerVm = $Context.Run.Topology.VmFacts | Where-Object Role -eq 'Peer'
@@ -173,8 +265,12 @@ function Read-TriageVmware {
         Add-TriageCheck $Context PowerCLI 'Optional vCenter review' Unknown 'Unable to load PowerCLI or establish the selected vCenter connection.' "$next Check certificate trust, port, connectivity and authorized sign-in." Coverage
     } finally {
         if ($server) {
-            try { $null = Disconnect-VIServer -Server $server -Confirm:$false -ErrorAction Stop }
+            try { $null = Invoke-TriagePowerCli $Context 'Disconnect-VIServer' @{ Server=$server; Confirm=$false } }
             catch { Add-TriageCheck $Context VmDisconnect 'vCenter disconnect' Warning 'Could not confirm disconnection.' 'Close the dedicated PowerShell window when finished and review the session in vCenter.' VMware }
+        }
+        if ($Context.PowerCliSpace) {
+            $Context.PowerCliSpace.Dispose()
+            $Context.PowerCliSpace = $null
         }
         $Credential = $null
     }

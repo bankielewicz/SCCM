@@ -30,10 +30,13 @@ function Read-TriageCsvSample {
     $path = [IO.Path]::Combine($Context.Config.CsvFolder,$Name)
     if (![IO.File]::Exists($path)) { return }
     if ([IO.FileInfo]::new($path).Length -gt $Context.Config.TailMB * 1MB) { throw "$Name exceeds the file size limit. Export a narrower window or adjust Tail MiB." }
-    $rows = @(Import-Csv -LiteralPath $path -Encoding UTF8 -ErrorAction Stop -WarningAction SilentlyContinue | Select-Object -First ($Context.Config.EventLimit + 2))
+    $cap = if ($Name -eq 'VmPerformance.csv') { 40000 } else { $Context.Config.EventLimit }
+    $rows = @(Import-Csv -LiteralPath $path -Encoding UTF8 -ErrorAction Stop -WarningAction SilentlyContinue | Select-Object -First ($cap + 2))
     $Context.Run.Inputs += @("CSV / $Name")
     $metadata = if ($rows.Count -and $rows[0].event_name -eq 'capture_summary') { 1 } else { 0 }
-    [pscustomobject]@{ Rows = $rows; Partial = $rows.Count -gt ($Context.Config.EventLimit + $metadata) }
+    $partial = $rows.Count -gt ($cap + $metadata)
+    if ($Name -eq 'VmPerformance.csv' -and $partial) { $rows = $rows[0..($cap-1)] }
+    [pscustomobject]@{ Rows = $rows; Partial = $partial }
 }
 
 function Add-TriageLoginEvent {
@@ -74,7 +77,10 @@ function Add-TriageLoginEvent {
     $signal = ''
     if ($probe) {
         $Stats.Probes++
-        if ($selected -and $selected -eq $tag) { $Stats.Selected++ }
+        if ($selected -and $selected -eq $tag) {
+            $Stats.Selected++
+            if (!$failed) { $Stats.AcceptedControls++ }
+        }
         if (!$site -and !$peer -and $tag -ne $selected) { return }
         $signal = if ($failed) { 'Probe rejected' } else { 'Probe observed' }
         $description = "Tool control / $appName"
@@ -98,7 +104,7 @@ function Add-TriageLoginEvent {
 
 function Read-TriageLoginCsv {
     param($Context,$Sample)
-    $stats = [pscustomobject]@{ Unattributed = 0; Recognized = 0; InWindow = 0; Site = 0; Peer = 0; Identity = 0; Rejections = 0; Probes = 0; Selected = 0 }
+    $stats = [pscustomobject]@{ Unattributed = 0; Recognized = 0; InWindow = 0; Site = 0; Peer = 0; Identity = 0; Rejections = 0; Probes = 0; Selected = 0; AcceptedControls = 0 }
     $source = if ($Sample.Source -eq 'SQL/XE') { 'SQL/XE' } else { 'SqlLogins.csv' }
     $bucket = New-TriageBucket $source $Context.Config.MatchLimit
     $bucket.Partial = $Sample.Partial
@@ -122,8 +128,8 @@ function Read-TriageLoginCsv {
     Complete-TriageBucket $Context $bucket 'Only login events for selected hosts, expected names or selected tool tags are retained.'
     $status = 'Info'
     if (!$stats.Recognized -or !$stats.InWindow -or (!$stats.Site -and !$stats.Identity) -or
-        ($Context.Config.TraceMarker -and !$stats.Selected)) { $status = 'Warning' }
-    $description = "Login events in window $($stats.InWindow) / selected host $($stats.Site) / peer $($stats.Peer) / expected name $($stats.Identity) / related rejections $($stats.Rejections) / tool events $($stats.Probes) / matching tag $($stats.Selected)."
+        ($Context.Config.TraceMarker -and !$stats.AcceptedControls)) { $status = 'Warning' }
+    $description = "Login events in window $($stats.InWindow) / selected host $($stats.Site) / peer $($stats.Peer) / expected name $($stats.Identity) / related rejections $($stats.Rejections) / tool events $($stats.Probes) / matching tag $($stats.Selected) / successful tagged logins $($stats.AcceptedControls)."
     if ($stats.Unattributed) { $description += " $($stats.Unattributed) rejected events lacked a client host and could not be attributed." }
     if (!$stats.Recognized) { $description += ' No recognized login events. Check CSV headers and event selection.' }
     Add-TriageCheck $Context Trace 'SQL login capture' $status $description 'Host and application names are client supplied. Counts can overlap. Confirm server, event coverage, connection reuse, capture clock, tag and source. A missing row cannot establish a permission failure.' Trace
@@ -138,12 +144,13 @@ function Read-TriageExports {
     }
     if (!$cfg.CsvFolder) { return }
     $count = 0
-    foreach ($file in 'SqlLogins.csv','VmEvents.csv') {
+    foreach ($file in 'SqlLogins.csv','VmEvents.csv','VmPerformance.csv') {
         try {
             $sample = Read-TriageCsvSample $Context $file
             if (!$sample) { continue }
             $count++
             if ($file -eq 'SqlLogins.csv') { Read-TriageLoginCsv $Context $sample }
+            elseif ($file -eq 'VmPerformance.csv') { Read-TriagePerformanceCsv $Context $sample }
             else { Read-TriageVmCsv $Context $sample }
         } catch {
             if ($_.Exception -is [OperationCanceledException]) { throw }
@@ -151,6 +158,6 @@ function Read-TriageExports {
         }
     }
     if (!$count) {
-        Add-TriageCheck $Context Exports 'CSV evidence' Unknown 'No readable SqlLogins.csv or VmEvents.csv in the selected folder.' 'Choose the directory containing the exports, or clear the CSV setting.' Coverage
+        Add-TriageCheck $Context Exports 'CSV evidence' Unknown 'No readable SqlLogins.csv, VmEvents.csv or VmPerformance.csv in the selected folder.' 'Choose the directory containing the exports, or clear the CSV setting.' Coverage
     }
 }

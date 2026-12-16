@@ -76,16 +76,25 @@ Both CSV readers use the configured file size, event count and retained match li
 
 ## Extended Events
 
-**Investigation → SQL Extended Events** prepares a dedicated, server-scoped SQL Server capture. The GUI never creates or changes an event session. A DBA runs the reviewed batch separately. Do not grant the diagnostic account administrative rights for this workflow.
+Use this when a site retry appears in `sitecomp.log` and a trace filtered to one machine login shows nothing. The session looks for successful logins and selected SQL authentication and database errors without assuming which account reached SQL. It requests no query text. Messages in SQL memory can contain sensitive details. The report and CSV use selected metadata.
 
-1. Set **Site server HA** or **Site and SQL**, then verify the SQL host, port and affected site host. Under **Settings → SQL trace**, select 30–300 seconds, initially 120. By default the capture filters client hostnames to the site and, for HA, its configured peer. Client names can be missing or differ. **Include all client hosts** broadens the scope and exposes unrelated login metadata in the private export. Use only for an approved, short interval.
-2. Select **Save DBA scripts**. Review `Capture.sql` and `Cleanup.sql` in the same `output\SccmTriage_…` folder. The DBA should confirm the intended receiving instance and the cost on a busy server. The capture uses a unique name, no login predicate, successful logins and selected authentication and catalog errors. It requests no statement text. Sensitive error messages can be present in SQL memory. The result grid omits them.
-3. In SSMS run **all** of `Capture.sql` in one connection on the correct instance. After the start message, choose **Back to checks**, run a fresh probe and observe a native retry. Leave enough time for event dispatch. Use the [SQL identity tab](#compare-identities) to distinguish a user probe from a service test.
-4. **Read running session** reads only the named live ring buffer using the current Windows account. The one-hour viewer window includes the current short capture. The marker from the previous live check is used when no earlier marker is specified. Its own viewer login is excluded. If you lack [session visibility](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-xe-session-targets-transact-sql), use the DBA export.
-5. At completion the batch takes a snapshot, drops its session and returns a metadata grid. Save the grid with **column headers** as UTF-8 CSV. Use **Open capture CSV** for standalone review or name it `SqlLogins.csv` and use **Review files** alongside site and SQL logs for correlation. Include the capture time in **Time and limits**. Inspect **SQL trace**, **Timeline** and the HTML report. Do not open untrusted CSV in a spreadsheet.
-6. **If interrupted**, the session may remain running. Have the DBA verify the exact session on the same instance and run the paired `Cleanup.sql`. Every **New session name** generates a distinct pair. On SQL Server 2025 and later the batch also sets [MAX_DURATION](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-event-session-transact-sql) as a backstop. Expiry stops collection and does not drop the definition.
+### Run from the GUI
 
-A [ring buffer](https://learn.microsoft.com/en-us/sql/relational-databases/extended-events/targets-for-extended-events-in-sql-server) is volatile. The cap is 1,024 KB and 1,000 events. Check the summary row, truncation and sampling warnings. The final seconds can still be waiting for dispatch. No event can establish a failure before the server received it. A connection using an existing session may produce no new login. Verify the SQL error log for the exact reason.
+1. Choose **Site and SQL** or **Site server HA**. Set the SQL host or listener, port, site server, optional peer and **Windows SQL login**. In **Settings → SQL trace**, choose 30–300 seconds. The default is 120. Site short names and FQDNs limit the capture, along with a unique diagnostic marker. **Include all client hosts** can collect unrelated login data. Use it only with approval.
+2. Open **Investigation → SQL Extended Events**. Review the generated `Capture.sql` and `Cleanup.sql`. Choose **Verify receiver** and compare the returned instance, physical node, address, port and Windows login with the expected target. Verification checks [session permissions](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-event-session-transact-sql) and [visibility](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-xe-session-targets-transact-sql). It expires after five minutes. If access is missing, use the DBA workflow below.
+3. Leave the tagged control enabled. Select the authorization checkbox for this run and choose **Run Capture.sql**. The GUI checks the receiver again on the executing connection and runs its generated batch. It never runs an edited SQL file. The batch creates a uniquely named server session in memory. Wait for the running status, observe a real SCCM retry and keep the window open.
+4. The control is a fresh connection to `master` from the GUI computer as the signed-in Windows operator. Its login and query times appear in **Performance**. A control proves only that diagnostic path. The [service helper](#compare-identities) can test the site identity separately.
+5. On completion the batch drops the session. Inspect **SQL trace**, **Checks**, **Timeline** and the HTML report. Choose **Correlate this capture** on the SQL trace tab. It proposes the capture's midpoint in site time, 15 minutes either side, the CSV folder and the control marker. Review time zones, log paths and VMware options. Save settings, then choose **Review files** for local evidence or **Run live checks** to add vCenter history. For a saved capture, set the window and **Settings → SQL trace → CSV exports folder** manually. Clear the folder and select **Rolling window** to resume normal checks.
+
+**If interrupted**, wait for cleanup status. If unconfirmed, or after a process or network failure, have the DBA check `Receiver.txt`, `Outcome.txt` if available, and the exact session on the same SQL instance. Review the paired `Cleanup.sql` before running it there. A new session name has a different cleanup script. On SQL Server 2025 and later [MAX_DURATION](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-event-session-transact-sql) also stops collection after a grace period. The definition can still require removal.
+
+### DBA workflow
+
+**Save DBA scripts** writes the pair without executing it. In SSMS, run all of `Capture.sql` in one connection on the receiving instance. After the start message, observe the retry and run a fresh tagged probe. **Read running session** reads that named buffer using your Windows login. Save the final results with column headers as UTF-8 CSV. Use **Open capture CSV** or the `SqlLogins.csv` workflow above. Treat CSV contents as untrusted text.
+
+### Interpret a missing login
+
+A [ring buffer](https://learn.microsoft.com/en-us/sql/relational-databases/extended-events/targets-for-extended-events-in-sql-server) is volatile. This one retains up to 1,000 events within 1,024 KB. Check dispatch delay, truncation, dropped events and time coverage. If the tagged control is missing, treat silence as inconclusive. If the marker appears, check other login names, host aliases, reused SQL connections, listener routing, DNS, TCP and TLS. Client host and application names are supplied by the client. Match native SQL errors and a real site retry before attributing cause.
 
 ## Clock agreement
 
@@ -101,9 +110,33 @@ Choose **Distribution point** and enter one Windows host, its log folder and an 
 
 Live vCenter review is optional and off by default. Use PowerShell 7.4+ and **Settings → VMware** for module detection. Review the [Broadcom installation guide](https://developer.broadcom.com/powercli/installation-guide) with your VMware administrator first, especially with older VMware.PowerCLI installations. The suggested command for a new, approved installation is `Install-Module -Name VCF.PowerCLI -Scope CurrentUser -Repository PSGallery`. No install or trust setting changes run automatically.
 
-Enter one trusted vCenter and exact inventory names. Empty site and peer names use short hostnames. Map SQL explicitly to a VM. DPs are excluded. Choose a window of at most 24 hours and a read-only account at the visible sign-in step or select **Skip VMware**. The tool uses a separate HTTPS connection, checks current placement and guest state, reads selected [events](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/get-vievent) and requests disconnection. Current host placement can differ from historical placement. Verify VM, storage, migration and network events with guest evidence. No remediation runs.
+### Match SCCM to its hosts
 
-For offline use, supply `VmEvents.csv` in the same CSV folder. Include an explicit time-zone offset or Z, exact VM name and event type. The collector classifies messages and omits their free text. An offline run uses no PowerCLI.
+1. Choose **Site and SQL** or **Site server HA**. In **Settings → VMware**, enable review for one trusted vCenter. Use exact inventory names. Blank site and peer VM names default to the short server names. Map a virtual SQL server explicitly. Physical distribution points are excluded.
+2. In **Time and limits**, select the incident and source time zones. Keep the window within 24 hours. In **Settings → Performance**, choose **History and recent**, **Incident history**, **Recent samples** or **Events only**. Enable host counters to compare guests and hosts. If you know where a VM ran during the incident, set its ESXi override.
+3. Choose **Run live checks**. Use a read-only account at the visible sign-in step or choose **Skip VMware**. The tool requests a separate HTTPS connection and disconnects when finished. It reads inventory, [events](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/get-vievent) and available [performance counters](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/get-stat/). No remediation runs.
+4. For a current slowdown, choose **Investigation → Watch ESXi live**. The default watch is 60 seconds, editable from 20 to 300. It polls about every 20 seconds and retains distinct sample timestamps. **Time a separate Windows login to SQL master** is optional and off by default. It measures connection and small-query round trips from this computer using your Windows identity at each refresh. **Stop** keeps partial results.
+
+### Read the chart
+
+- **Performance** and the HTML report separate incident history, recent samples, log durations and current probes. Vertical marks show a site symptom or slow SQL measurement within a flagged VMware interval. Align UTC clocks first. Review the previous and next intervals and a healthy window. Timing alone cannot identify a root cause.
+- Check placement before attributing latency. Host events and historical counters use a specified incident host or up to three candidates from successful [migration events](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.event.VmMigratedEvent.html). A current-host fallback is unverified for the past. Confirm dates and direction in vCenter, including any later moves.
+- Adjustable review thresholds start at 5% CPU ready per vCPU, 90% CPU usage, 25 ms highest disk latency and 250 ms SQL time. Tune these to local baselines. [CPU ready](https://knowledge.broadcom.com/external/article/306576/converting-between-cpu-summation-and-cpu.html) uses aggregate milliseconds divided by interval seconds, vCPU count and 10. Verify the historical vCPU count. Compare ballooning and swap rates with guest paging, adapter drops with the physical uplink and disk peaks with the affected datastore and SQL files.
+- History is limited to 300 samples per counter or the lower configured event limit. Recent data uses up to 16 samples from the last ten minutes. [Available counters](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/get-stattype/) depend on retention, rollup level and access. A missing counter is a gap. SQL durations in site logs require an explicit operation, elapsed amount and unit. Retry waits are excluded.
+
+### Work offline
+
+Try **Investigation → ESXi latency example**. For your own data, point **Settings → SQL trace → CSV exports folder** at a run with `VmPerformance.csv` or a folder with either file below. Select **Review files**. Use matching VM names and UTC or offset timestamps. Keep aggregate ready values in milliseconds with the actual interval and vCPU count. No PowerCLI sign-in is needed.
+
+`VmPerformance.csv`
+
+```csv
+TimeUtc,VM,EntityType,Entity,MetricId,Value,IntervalSecs,CpuCount,Source
+2025-01-02T12:00:00Z,site,VM,site,cpu.ready.summation,60000,300,4,History
+2025-01-02T12:00:00Z,site,ESXi,host-a,disk.maxTotalLatency.latest,38.5,300,0,History
+```
+
+`VmEvents.csv`
 
 ```csv
 CreatedTime,VM,EventType,Severity
@@ -174,7 +207,8 @@ All output is relative to the launcher regardless of the current directory. Use 
 | `output\<run-id>\support-*.zip` | Only the three reviewed AI support files, when requested |
 | `output\settings.json` | GUI preferences for this copy |
 | `output\<run-id>\evidence.json` | Reopenable snapshot of checks, selected records and analysis |
-| `output\SccmTriage_…\` | Optional reviewed DBA capture and matching cleanup script |
+| `output\SccmTriage_…\` | Capture and cleanup scripts. GUI execution also saves receiver details, status and the completed `SqlLogins.csv` here |
+| `output\<run-id>\VmPerformance.csv` | VMware measurements for offline review, when available |
 | `logs\<run-id>.log` | Script diagnostics, unless logging is off |
 | `logs\ui-*.log` | GUI errors when logging is enabled |
 | `reports\<run-id>.html` | Self-contained report with filters, printable worksheet and references |

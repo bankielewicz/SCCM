@@ -53,7 +53,7 @@ function New-TriageSupportPreview {
     $top = $Run.Topology
     $context = [ordered]@{
         Schema = 'ConfigMgr support v1'
-        Mode = Get-TriagePublicValue $Run.Mode @('Live','Files','Endpoint','Comparison','Screenshots','Example','Pair','Capture')
+        Mode = Get-TriagePublicValue $Run.Mode @('Live','Files','Endpoint','Comparison','Screenshots','Example','Pair','Capture','Monitor')
         Area = Get-TriagePublicValue $Run.Focus (@((Get-TriagePlaybooks).Name) + 'All areas')
         SelectedRole = Get-TriagePublicValue $top.SiteRole (Get-TriageChoices SiteRole)
         ConsolePhase = Get-TriagePublicValue $top.InstallState (Get-TriageChoices InstallState)
@@ -78,17 +78,38 @@ function New-TriageSupportPreview {
         Checks = @(); TotalEvents = @($Run.Records).Count
         SignalCounts = [ordered]@{}; TimelineRows = 0
     }
+    if ($top.Performance.Count) {
+        $metrics = Get-TriageCounterMap $null
+        $context.Performance = @(foreach ($s in ($top.Performance | Select-Object -First 80)) {
+            $id = Get-TriagePublicValue $s.Metric @($metrics.Keys)
+            if ($id -eq 'Unknown') { continue }
+            $item = [ordered]@{
+                Object = Get-TriageToken $computers HOST $s.Entity
+                Role = Get-TriagePublicValue $s.Role @('Site','Peer','SQL','Master','Database')
+                Kind = Get-TriagePublicValue $s.Kind @('VM','ESXi','SQL client','SCCM log')
+                Scope = Get-TriagePublicValue $s.Origin @('History','Real-time','Probe now','CSV history','CSV recent','Incident log')
+                Metric = $metrics[$id][0]; Unit = $metrics[$id][1]
+            }
+            foreach ($field in 'Peak','Limit','Interval','Alerts','Overlap','Count') {
+                $v = $s.$field
+                if (($v -is [double] -or $v -is [int] -or $v -is [long] -or $v -is [decimal]) -and $v -ge 0 -and $v -le 10000000) {
+                    $item[$field] = [Math]::Round([double]$v,3)
+                }
+            }
+            [pscustomobject]$item
+        })
+    }
     if ($top.Trace) {
         $context.LoginEvents = [ordered]@{}
-        foreach ($counter in 'InWindow','Site','Peer','Identity','Rejections','Probes','Selected','Unattributed') {
+        foreach ($counter in 'InWindow','Site','Peer','Identity','Rejections','Probes','Selected','AcceptedControls','Unattributed') {
             $value = $top.Trace.$counter
             if (($value -is [int] -or $value -is [long]) -and $value -ge 0 -and $value -le 5000) {
                 $context.LoginEvents[$counter] = [int]$value
             }
         }
     }
-    $labels = 'Identity','Database','Master','OdbcProbe','ServerRole','EndpointGuard','SiteView','DbState','SqlClock','XeTarget','TimeSpread','SiteBuild','Trace','TraceScope','Driver','Provider','HaInstall','Library','Tcp','Dns.SQL','Dns.Site','Dns.DP','VmPlacement','PowerCLI','SiteRead','Native','ProbeTag','SqlRoute','ContentFilter','RightsReview'
-    $groups = 'SQL','HA','Clock','Driver','SQL driver','Trace','Identity','Coverage','Service','Transport','DNS','Setup','Storage','Target','VMware','SQL client','SQL transition','Name mismatch','Windows authentication','Login rejected','Database access','View access','TLS or handshake','Transport or timeout','Name resolution','Distribution','Client','Windows','SMS ACCESS'
+    $labels = 'Identity','Database','Master','OdbcProbe','ServerRole','EndpointGuard','SiteView','DbState','SqlClock','XeTarget','TimeSpread','SiteBuild','Trace','TraceScope','Driver','Provider','HaInstall','Library','Tcp','Dns.SQL','Dns.Site','Dns.DP','VmPlacement','PowerCLI','PerfSummary','PerfCoverage','XeLifecycle','XeMarker','XeControl','SiteRead','Native','ProbeTag','SqlRoute','ContentFilter','RightsReview'
+    $groups = 'SQL','HA','Clock','Driver','SQL driver','Trace','Identity','Coverage','Service','Transport','DNS','Setup','Storage','Target','VMware','Performance','SQL client','SQL transition','Name mismatch','Windows authentication','Login rejected','Database access','View access','TLS or handshake','Transport or timeout','Name resolution','Distribution','Client','Windows','SMS ACCESS'
     $checks = [Collections.Generic.List[object]]::new()
     foreach ($check in $Run.Checks) {
         $id = [string]$check.Id
@@ -114,7 +135,7 @@ function New-TriageSupportPreview {
     $signals = @('SMS ACCESS','Site connection','Site read retry','Unknown SQL','SQL success clue','SQL driver','SQL client',
         'HA activity','HA transition','Setup marker','Setup failure','Setup diagnostic','Setup progress','Setup housekeeping',
         'Login rejected','Windows authentication','Database access','TLS or handshake','Name mismatch','Name resolution',
-        'SQL transition','Transport or timeout','Login observed','Probe observed','Probe rejected',
+        'SQL transition','SQL latency','Transport or timeout','Login observed','Probe observed','Probe rejected',
         'DP transfer','DP validation','Content match','DP success clue','Content delivery','Access denied','Disk space',
         'Application','Client or MP','Client WMI','Update or servicing','Update scan','Replication','Detection','Task sequence','Service event',
         'VM guest','DP web service','VM availability','VM storage','VM network','VM migration','VM power','VM snapshot','VM heartbeat','VM alert','Review')
@@ -150,7 +171,7 @@ Summarize observations, hypotheses and missing evidence separately. Rank three p
 For each, give a disconfirming test, the next read-only check, its owner and the expected outcome.
 Build a five-whys chain. Leave unsupported links open and finish with specific recovery criteria.
 Keep Setup user checks, live service access, operator tests and historical failures separate.
-A filtered or empty login capture is inconclusive. A VM event near a retry is only a lead.
+A filtered or empty login capture is inconclusive. If performance summaries are present, distinguish history from live probes. Check vMotion, sampling, missing counters and clock uncertainty before attributing cause.
 Do not recommend new grants, promotions, service restarts or configuration changes without evidence.
 HOST and ACCOUNT tokens preserve exact-name matches only within this package. Values can be aliases.
 Times are relative seconds. The timeline contains at most the first 200 and last 200 retained events.

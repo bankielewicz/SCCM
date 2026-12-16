@@ -22,6 +22,55 @@ function Get-TriageStepHtml {
     }
 }
 
+function Get-TriagePerfHtml {
+    param($Run)
+    $data = $Run.Topology.Performance
+    if (!$data.Count) { return '' }
+    $body = [Text.StringBuilder]::new()
+    [void]$body.AppendLine('<div id="performance"><h3>Performance over time</h3><p class="note">Times are UTC. Orange dots meet a review threshold. Vertical lines mark overlap with a site symptom or a slow SQL probe. Gaps in the line indicate missing intervals. Select a series for the trend and its limits. Peaks and time overlap alone cannot establish a cause.</p>')
+    foreach ($m in $Run.Topology.Migrations) {
+        [void]$body.AppendLine(('<p class="scope">{0}</p>' -f (ConvertTo-TriageHtml "$($m.Role) migration at $($m.Utc) from $($m.From) to $($m.To). Check the placement at the exact incident time.")))
+    }
+    $index = 0
+    foreach ($s in $data) {
+        $index++
+        $expand = if ($index -le 2) { ' open' } else { '' }
+        $plot = Get-TriagePerfPlot $s
+        $title = "$($s.Origin) / $($s.Role) $($s.Kind) / $($s.Label) / peak $($s.Peak) $($s.Unit)"
+        $flags = if ($s.Overlap) { " / $($s.Overlap) overlapping intervals" } elseif ($s.Alerts) { " / $($s.Alerts) flagged" } else { '' }
+        [void]$body.AppendLine(('<details class="metric"{0}><summary>{1}</summary>' -f $expand,(ConvertTo-TriageHtml "$title$flags")))
+        $note = "$($s.Entity) / $($s.Count) samples / peak at $($s.PeakUtc). Latest $($s.Latest) $($s.Unit)."
+        if ($s.Limit) { $note += " Review threshold $($s.Limit) $($s.Unit)." }
+        if ($s.Kind -notin 'SQL client','SCCM log') { $note += " Last sample interval $($s.Interval) seconds." }
+        [void]$body.AppendLine(('<p>{0}</p>' -f (ConvertTo-TriageHtml $note)))
+        [void]$body.AppendLine(('<svg viewBox="0 0 820 100" role="img" aria-label="{0}">' -f (ConvertTo-TriageHtml $title)))
+        [void]$body.AppendLine('<path d="M4 7H816M4 50H816M4 93H816" stroke="#d6e5ea" fill="none"/>')
+        if ($plot.Level -ge 0) {
+            [void]$body.AppendLine(('<path d="M4 {0}H816" stroke="#bf722a" stroke-dasharray="6 5" fill="none"/>' -f $plot.Level))
+        }
+        $line = [Text.StringBuilder]::new()
+        foreach ($point in $plot.Points) {
+            $verb = if ($point.Break) { 'M' } else { 'L' }
+            [void]$line.Append(('{0}{1} {2}' -f $verb,$point.X,$point.Y))
+        }
+        [void]$body.AppendLine(('<path d="{0}" stroke="#00766d" stroke-linejoin="round" fill="none" stroke-width="2.5"/>' -f $line.ToString()))
+        foreach ($point in $plot.Points) {
+            if ($point.Coincident) {
+                [void]$body.AppendLine(('<path d="M{0} 2V98" stroke="#a43d51" stroke-dasharray="3 3" fill="none"/>' -f $point.X))
+            }
+            $color = if ($point.Hot) { '#bf5518' } else { '#00766d' }
+            $radius = if ($point.Hot) { '3.5' } elseif ($s.Count -gt 65) { '1.5' } else { '2.5' }
+            [void]$body.AppendLine(('<circle cx="{0}" cy="{1}" r="{2}" fill="{3}"><title>{4}</title></circle>' -f $point.X,$point.Y,$radius,$color,(ConvertTo-TriageHtml $point.Label)))
+        }
+        [void]$body.AppendLine(('</svg><div class="metricTime"><span>{0}</span><span>{1}</span></div>' -f (ConvertTo-TriageHtml $s.Points[0].Utc),(ConvertTo-TriageHtml $s.LatestUtc)))
+        $reason = "$($s.Placement). $($s.Hint)"
+        if ($s.Overlap) { $reason += " A site symptom or slow SQL probe overlapped the interval ending $($s.FirstOverlap). Confirm timing and scope." }
+        [void]$body.AppendLine(('<p class="note">{0}</p></details>' -f (ConvertTo-TriageHtml $reason)))
+    }
+    [void]$body.AppendLine('</div>')
+    return $body.ToString()
+}
+
 function Export-TriageReport {
     param($Run, [string]$Level = 'Normal')
     $paths = Get-TriagePaths $Run.Id
@@ -44,7 +93,9 @@ function Export-TriageReport {
         Comparison { 'Identity comparison' }
         Pair { 'HA node comparison' }
         Capture { 'SQL Extended Events' }
+        Monitor { 'ESXi live watch' }
     }
+    $perfLink = if ($Run.Topology.Performance.Count) { '<a href="#performance">Performance</a>' } else { '' }
     $html = [Text.StringBuilder]::new()
     [void]$html.AppendLine(@"
 <!doctype html>
@@ -61,7 +112,7 @@ function Export-TriageReport {
 <div class="tagline">$(ConvertTo-TriageHtml $Run.Focus)<span>Root cause open</span></div>
 <h1>$(ConvertTo-TriageHtml $a.Title)</h1><p>$(ConvertTo-TriageHtml $a.Summary)</p>
 </div></header>
-<nav aria-label="Sections"><div><a href="#facts">Findings</a><a href="#actions">Next steps</a><a href="#why">5 Whys</a><a href="#checks">Checks</a><a href="#timeline">Timeline</a><a href="#guide">Field guide</a><button id="print">Print / Save PDF</button></div></nav>
+<nav aria-label="Sections"><div><a href="#facts">Findings</a>$perfLink<a href="#actions">Next steps</a><a href="#why">5 Whys</a><a href="#checks">Checks</a><a href="#timeline">Timeline</a><a href="#guide">Field guide</a><button id="print">Print / Save PDF</button></div></nav>
 <main><section id="facts"><h2><span>01</span>What the evidence shows</h2>
 <p class="scope">$(ConvertTo-TriageHtml $a.Scope)</p>
 "@)
@@ -127,11 +178,13 @@ function Export-TriageReport {
         foreach ($entry in $facts.GetEnumerator()) {
             if ($entry.Value) { [void]$html.AppendLine(('<div><dt>{0}</dt><dd>{1}</dd></div>' -f $entry.Key,(ConvertTo-TriageHtml $entry.Value))) }
         }
-        [void]$html.AppendLine('</dl><p class="note">Log window in site time &nbsp; ' + (ConvertTo-TriageHtml $Run.Window) + '. Live checks measure the collection time only.</p>')
+        [void]$html.AppendLine('</dl><p class="note">Evidence window &nbsp; ' + (ConvertTo-TriageHtml $Run.Window) + '. Live checks measure the collection time only.</p>')
     }
     [void]$html.AppendLine('<ul>')
     foreach ($note in $a.Observations) { [void]$html.AppendLine('<li>' + (ConvertTo-TriageHtml $note) + '</li>') }
-    [void]$html.AppendLine('</ul></section><section id="actions"><h2><span>02</span>Recommended next steps</h2>')
+    [void]$html.AppendLine('</ul>')
+    [void]$html.AppendLine((Get-TriagePerfHtml $Run))
+    [void]$html.AppendLine('</section><section id="actions"><h2><span>02</span>Recommended next steps</h2>')
     foreach ($part in (Get-TriageStepHtml $a.Actions)) { [void]$html.AppendLine($part) }
     [void]$html.AppendLine('<p class="scope">Preserve the original logs and the last known good configuration. Avoid restarts, permission changes, certificate bypasses or reinstallations until there is evidence for a specific fix.</p></section>')
     [void]$html.AppendLine('<section id="why"><h2><span>03</span>Root cause analysis · 5 Whys</h2><p class="note">A working investigation. Treat each open answer as a question to verify.</p>')
