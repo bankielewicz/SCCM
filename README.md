@@ -29,4 +29,4 @@ Requires a Windows desktop with Windows PowerShell 5.1 or PowerShell 7. No launc
 
 Keep `logs\`, `output\` and `reports\` private. They sit beside the launcher.
 
-[Operator guide](docs/operator-guide.md) · [Compare endpoint and user results](docs/operator-guide.md#compare-identities) · [Testing and Blender previews](docs/development.md)
+[PowerShell startup help](docs/operator-guide.md#powershell-authorization-or-endinvoke-errors) · [Operator guide](docs/operator-guide.md) · [Compare endpoint and user results](docs/operator-guide.md#compare-identities) · [Testing and Blender previews](docs/development.md)

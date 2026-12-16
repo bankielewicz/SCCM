@@ -29,6 +29,7 @@
                                 <MenuItem Header="_Compare endpoint result…" Tag="Compare"/>
                                 <Separator/>
                                 <MenuItem Header="Export endpoint settings" Tag="ExportTarget"/>
+                                <MenuItem Header="PowerShell _diagnostics" Tag="Runtime"/>
                                 <MenuItem Header="E_xit" Tag="Exit"/>
                             </ContextMenu>
                         </Button.ContextMenu>

@@ -20,6 +20,14 @@ Use Windows PowerShell 5.1 or PowerShell 7 with a desktop session. The launcher 
 
 Live checks never restart services, install software, change SQL permissions, modify the site database or alter certificate validation. Connections and read attempts can appear in normal server audit logs.
 
+## PowerShell authorization or EndInvoke errors
+
+If the window opens and a check later reports `AuthorizationManager check failed`, start with **Investigation → PowerShell diagnostics**. `EndInvoke` is where the window receives a background error. Its name alone does not tell you which step failed. Check the stage, policy and inner error in this tab and `logs\ui-*.log`. With logging off, read the window. A failure during library authorization occurs before the requested checks.
+
+1. Verify the entire extracted package with your Windows team. Check [PowerShell execution policies and zone handling](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies), application control, publisher trust, the deployment source and the desktop session. Download markers are a clue. Their presence alone does not diagnose the error.
+2. If the installation is approved and the GUI already opens, select **Settings → PowerShell → Run in this window** and save. Use **SQL retry example** and generate HTML. This uses the functions the launcher already loaded. The window waits until each operation completes. Cancellation is available only for background operations.
+3. If the launcher or libraries are blocked, have the administrator provide a policy-compliant deployment, signed where required. The tool makes no trust or policy changes. Recheck the offline example before contacting a site.
+
 ## Site Component Manager cannot read site information
 
 If `sitecomp.log` shows `SMS ACCESS`, `GetCurrentSiteInfo` or `GetSCF` retries, first establish the **site time** of the last good operation, earliest failure and first confirmed recovery. Several messages can describe one attempt. `SMS ACCESS` is a connection label. It does not identify the Windows account or SQL error state.
