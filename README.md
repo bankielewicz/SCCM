@@ -4,6 +4,10 @@ Follow a Configuration Manager retry from the site server to SQL and its ESXi ho
 
 [**Download the single script**](https://github.com/bankielewicz/SCCM/raw/refs/heads/main/Start-SccmSqlTriage.ps1) · [Full ZIP](https://github.com/bankielewicz/SCCM/archive/refs/heads/main.zip) · [Operator guide](docs/operator-guide.md)
 
+## What's new in v1.2.0
+
+Did a storage spike coincide with a site retry? [Explore SQL capture and ESXi charts →](docs/whats-new.md)
+
 ![Blender preview of the SCCM investigation window with a synthetic SQL retry case](design/investigation.png)
 
 ## Start here
@@ -15,14 +19,8 @@ Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.
 ```
 
 1. Try **Investigation → ESXi latency example** offline or confirm detected values in **Settings**.
-2. Choose **Run live checks** or **Review files**. Both are read-only.
+2. Choose **Run live checks** or **Review files**. Both are read-only. [SQL capture](docs/operator-guide.md#extended-events) requires separate approval.
 3. Open **Report** for a searchable timeline, recommended next steps, five whys or a masked AI support ZIP.
-
-**Catch a SQL retry.** In **Investigation → SQL Extended Events**, verify the receiver and review the scope. Authorizing **Run Capture.sql** creates a temporary SQL Server event session and drops it after capture. [DBA guidance and recovery](docs/operator-guide.md#extended-events)
-
-**Investigate latency.** Enable PowerCLI in **Settings → VMware**. Compare history against SCCM events or choose **Investigation → Watch ESXi live**. [How to read the charts](docs/operator-guide.md#vmware)
-
-![A synthetic SCCM retry marked on the ESXi disk latency chart](design/performance.png)
 
 <details>
 <summary>Site HA, SQL identities, Extended Events and clocks</summary>
@@ -40,7 +38,9 @@ Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.
 </details>
 
 <details>
-<summary>VMware and AI support</summary>
+<summary>VMware performance and AI support</summary>
+
+![A synthetic SCCM retry marked on the ESXi disk latency chart](design/performance.png)
 
 ![Optional VMware checks with PowerCLI guidance](design/vmware.png)
 
