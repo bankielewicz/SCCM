@@ -19,9 +19,11 @@ Requires a Windows desktop with Windows PowerShell 5.1 or PowerShell 7. No launc
 3. Select **Report → Generate HTML report** for a searchable timeline, next steps and five whys.
 
 <details>
-<summary>Preview settings and root cause analysis</summary>
+<summary>Preview settings, PowerShell diagnostics and root cause analysis</summary>
 
 ![Blender preview of editable site and SQL settings with synthetic values](design/settings.png)
+
+![Blender preview of the PowerShell tab with Run in this window selected](design/powershell.png)
 
 ![Blender preview showing the five whys with open questions and verification steps](design/five-whys.png)
 

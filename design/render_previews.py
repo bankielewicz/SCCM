@@ -1,4 +1,4 @@
-"""Build three independent 3D window mockups from Export-Preview.ps1 WPF frames.
+"""Build independent 3D window mockups from Export-Preview.ps1 WPF frames.
 
 Run with Blender 5.x --background --factory-startup --python-exit-code 2
 --python design/render_previews.py. Only the final PNGs are publication assets.
@@ -195,7 +195,8 @@ def build(name, tint):
     return scene
 
 
-views = [build("investigation", "96C3C2"), build("settings", "9BB4C8"), build("five-whys", "A5C7CE")]
+views = [build("investigation", "96C3C2"), build("settings", "9BB4C8"), build("five-whys", "A5C7CE"),
+         build("powershell", "B5C9D6")]
 bpy.context.window.scene = views[0]
 bpy.ops.wm.save_as_mainfile(filepath=str(STAGING / "SCCM-previews.blend"), compress=True)
 for scene in views:
