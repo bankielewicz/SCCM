@@ -68,4 +68,13 @@ try {
     Export-TriageFrame $ui.Window 'five-whys' 966
     Set-TriageEditing $ui $true
     Export-TriageFrame $ui.Window 'settings' 864
+    $ui.RuntimeInfo.Text = @(
+        'Example desktop   |   PowerShell 7   |   ConsoleHost   |   FullLanguage'
+        'Effective policy RemoteSigned   |   Group Policy scopes undefined in this example'
+        'Zone markers require review. Confirm the entire installation with the Windows team.'
+    ) -join [Environment]::NewLine
+    $ui.RuntimeProblem.Text = 'Example · AuthorizationManager check failed while loading a background library.'
+    $ui.SettingsTabs.SelectedItem = $ui.RuntimeTab
+    $ui.EditRunInWindow.IsChecked = $true
+    Export-TriageFrame $ui.Window 'powershell' 804
 } finally { $ui.Window.Close() }

@@ -20,7 +20,7 @@ For a field check, use an authorized lab. Verify the discovered site and SQL tar
 
 ## Rebuild the README images
 
-Use PowerShell on Windows with Segoe UI and Blender 5.x. These are design-time dependencies. The commands below use Blender 5.3 and replace the three PNGs in `design`.
+Use PowerShell on Windows with Segoe UI and Blender 5.x. These are design-time dependencies. The commands below use Blender 5.3 and replace the four PNGs in `design`.
 
 ```powershell
 pwsh.exe -NoProfile -STA -File .\design\Export-Preview.ps1
@@ -30,7 +30,7 @@ $blender = Join-Path $env:ProgramFiles 'Blender Foundation\Blender 5.3\blender.e
 if ($LASTEXITCODE) { throw 'Blender render failed.' }
 ```
 
-The exporter lays out the real WPF controls with a synthetic case. Blender builds a separate scene for each view, including a window frame, lighting and an orthographic camera. Inspect the investigation, settings and five-whys PNGs at README width.
+The exporter lays out the real WPF controls with a synthetic case. Blender builds a separate scene for each view, including a window frame, lighting and an orthographic camera. Inspect the investigation, settings, PowerShell and five-whys PNGs at README width.
 
 Publish only reviewed PNGs and source. The exporter omits Blender's path and timing metadata from the published PNGs. Raw frames, full renders and the editable Blender file remain under `output\previews`. These local files can retain machine-specific paths. Never commit exported runs, private settings, account names, real screenshots or reports.
 
