@@ -27,7 +27,7 @@
         SiteZone = $zone.Id; SqlZone = $sqlZone.Id; Inputs = @(); Checks = @(); Records = @()
         Endpoint = $null; Case = $null; Analysis = $null; Pair = $null
         Topology = if ($Mode -notin 'Screenshots','Example') { New-TriageTopology $Config } else { $null }
-        ProbeTag = if ($Mode -in 'Live','Endpoint') { Get-TriageProbeTag $id } else { '' }
+        ProbeTag = if ($Mode -in 'Live','Endpoint','Monitor') { Get-TriageProbeTag $id } else { '' }
     }
     $scopes = Get-TriageScopes $Config.Focus
     $context = [pscustomobject]@{
@@ -36,6 +36,7 @@
         Window = $window; SiteZone = $zone; SqlZone = $sqlZone; Node = $node; Run = $run; Sid = $sid
         SqlScope = $scopes.Sql; SiteScope = $scopes.Site; ClientScope = $scopes.Client; LogQueried = $false
         HaScope = $scopes.Ha; DistributionScope = $scopes.Distribution; ContentHits = 0
+        PowerCliSpace = $null; Perf = @{}; PerfIssues = @{}; PerfTypes = @{}; PerfSeen = @{}; Placement = @{}
         Checks = [Collections.Generic.List[object]]::new(); Records = [Collections.Generic.List[object]]::new()
     }
     Write-TriageLog $context Normal "SCCM SQL Triage $script:TriageVersion | $id | PowerShell $($PSVersionTable.PSVersion)"
@@ -46,6 +47,7 @@
 function Complete-TriageRun {
     param($Context)
     Set-TriageProgress $Context 93 'Connecting the evidence and preparing guidance'
+    if ($Context.Perf.Count -or $Context.PerfIssues.Count) { Complete-TriagePerformance $Context }
     if ($Context.LogProblem) {
         Add-TriageCheck $Context LogWriter 'Script logging' Warning $Context.LogProblem 'Verify output permissions and available space.' Coverage
     }
@@ -109,7 +111,7 @@ function Invoke-TriageRun {
             $VmCredential = $null
             Invoke-TriageStage $ctx 56 'Reading ConfigMgr logs, rotations and SQL files' { param($c) Read-TriageFiles $c }
             if ($ctx.SqlScope) {
-                Invoke-TriageStage $ctx 70 'Reviewing SQL login and VM event exports' { param($c) Read-TriageExports $c }
+                Invoke-TriageStage $ctx 70 'Reviewing SQL logins, VMware events and performance exports' { param($c) Read-TriageExports $c }
             }
             Invoke-TriageStage $ctx 78 'Reviewing Application and System events' { param($c) Read-TriageEvents $c }
         }
@@ -128,7 +130,7 @@ function Read-TriageSnapshot {
     $opts = @{ ErrorAction = 'Stop' }
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $opts.DateKind = 'String' }
     $run = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json @opts
-    if ($run.Schema -cne 'SccmSqlTriage/1' -or $run.Mode -notin 'Live','Files','Screenshots','Example','Endpoint','Comparison','Pair','Capture' -or
+    if ($run.Schema -cne 'SccmSqlTriage/1' -or $run.Mode -notin 'Live','Files','Screenshots','Example','Endpoint','Comparison','Pair','Capture','Monitor' -or
         $run.Id -notmatch '^\d{8}-\d{6}Z-[A-Za-z]+-[a-f0-9]{8}$' -or $run.Checks -isnot [array] -or
         $run.Records -isnot [array] -or $run.Checks.Count -gt 600 -or $run.Records.Count -gt 100000 -or
         $run.ServiceMatch -isnot [bool] -or $run.Focus -notin (@((Get-TriagePlaybooks).Name) + 'All areas')) {
@@ -141,6 +143,7 @@ function Read-TriageSnapshot {
     foreach ($record in $run.Records) {
         if (!$record.Source -or !$record.Signal -or !$record.Time) { throw 'Invalid timeline record in snapshot.' }
     }
+    Assert-TriagePerformanceSnapshot $run
     # Only read data. Never use an imported file's paths, settings, actions, or precomputed guidance.
     $run.Analysis = Get-TriageAnalysis $run
     return $run

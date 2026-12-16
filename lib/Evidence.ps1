@@ -161,7 +161,7 @@ function Read-TriageLog {
             if ($line.Length -gt 32768) { $bucket.Partial = $true; continue }
             # Parse boundary timestamps too so an empty search outside retention is visible.
             $selected = $Context.DistributionScope -and $Context.Config.ContentId -and $line.IndexOf($Context.Config.ContentId,[StringComparison]::OrdinalIgnoreCase) -ge 0
-            if ($bucket.First -and !$selected -and $line -notmatch '(?i)error|fail|retry|denied|unavailable|refused|fatal|SQL|TLS|SSL|SSPI|0x[89a-f]|18456|type="[23]"|exit code|mismatch|invalid|timeout|timed out|no (?:matching|valid|content|distribution)|completed configuration|rollback|starting up database|availability group|disk is full|certificate|handshake|target principal|kerberos|successfully read site information|GetCurrentSiteInfo|CreateDirectory|adminconsole patch|failover|connection reset|cannot open database|not accessible|offline|suspect|restoring|untrusted domain|no such host|successfully|succeeded|0x[0-9a-f]{8}|promot|passive|demot|post[ -]?install|ODBC|Native Client|corrupt|not responding|VMware|IM00[23]') {
+            if ($bucket.First -and !$selected -and $line -notmatch '(?i)error|fail|retry|denied|unavailable|refused|fatal|SQL|TLS|SSL|SSPI|0x[89a-f]|18456|type="[23]"|exit code|mismatch|invalid|timeout|timed out|no (?:matching|valid|content|distribution)|completed configuration|rollback|starting up database|availability group|disk is full|certificate|handshake|target principal|kerberos|successfully read site information|GetCurrentSiteInfo|CreateDirectory|adminconsole patch|failover|connection reset|cannot open database|not accessible|offline|suspect|restoring|untrusted domain|no such host|successfully|succeeded|0x[0-9a-f]{8}|promot|passive|demot|post[ -]?install|ODBC|Native Client|corrupt|not responding|VMware|IM00[23]|SQL\s+(?:Server\s+)?(?:query|command|connection|response|execution|operation|request|call)') {
                 $lastPlain = $line
                 continue
             }
@@ -174,6 +174,12 @@ function Read-TriageLog {
             $bucket.Last = $row.Utc
             $lastPlain = ''
             if ($row.Utc -lt $Context.Window.Start -or $row.Utc -gt $Context.Window.End) { continue }
+            if ($row.Message -match '\bSQL\s') {
+                $slowMs = Read-TriageSqlDuration $Context $Source $row.Message $row.Utc
+                if ($slowMs) {
+                    Add-TriageRecord $Context $bucket $row.Utc 'SQL latency' "Site log reported $slowMs ms for a SQL operation. Review threshold $($Context.Config.SqlSlowMs) ms." ("sample line " + $bucket.Read)
+                }
+            }
             if ($Context.DistributionScope -and $Context.Config.ContentId -and $Source -match '^DP/|/(?:DistMgr|PkgXferMgr)\.') {
                 # Tag matches without hiding nearby lines lacking the package ID.
                 if ($row.Message.IndexOf($Context.Config.ContentId,[StringComparison]::OrdinalIgnoreCase) -ge 0) {

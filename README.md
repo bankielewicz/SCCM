@@ -1,6 +1,6 @@
 # SCCM SQL Triage
 
-Investigate Configuration Manager failures in one read-only PowerShell window. Compare active and passive site servers, follow SQL retries, or trace content to a distribution point.
+Follow a Configuration Manager retry from the site server to SQL and its ESXi host. Compare HA nodes, investigate clients or trace content to a distribution point.
 
 [**Download the single script**](https://github.com/bankielewicz/SCCM/raw/refs/heads/main/Start-SccmSqlTriage.ps1) · [Full ZIP](https://github.com/bankielewicz/SCCM/archive/refs/heads/main.zip) · [Operator guide](docs/operator-guide.md)
 
@@ -14,9 +14,15 @@ Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.
 .\Start-SccmSqlTriage.ps1
 ```
 
-1. Try **SQL retry example** offline, or confirm detected values in **Settings**.
-2. Choose an area and select **Run live checks** or **Review files**.
-3. Open **Report** for a searchable HTML timeline, next steps, five whys or an optional AI support ZIP you review locally.
+1. Try **Investigation → ESXi latency example** offline or confirm detected values in **Settings**.
+2. Choose **Run live checks** or **Review files**. Both are read-only.
+3. Open **Report** for a searchable timeline, recommended next steps, five whys or a masked AI support ZIP.
+
+**Catch a SQL retry.** In **Investigation → SQL Extended Events**, verify the receiver and review the scope. Authorizing **Run Capture.sql** creates a temporary SQL Server event session and drops it after capture. [DBA guidance and recovery](docs/operator-guide.md#extended-events)
+
+**Investigate latency.** Enable PowerCLI in **Settings → VMware**. Compare history against SCCM events or choose **Investigation → Watch ESXi live**. [How to read the charts](docs/operator-guide.md#vmware)
+
+![A synthetic SCCM retry marked on the ESXi disk latency chart](design/performance.png)
 
 <details>
 <summary>Site HA, SQL identities, Extended Events and clocks</summary>
@@ -25,7 +31,7 @@ Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.
 
 ![User and service-context checks](design/identity.png)
 
-![Extended Events capture preview and live reader](design/extended-events.png)
+![Verify the receiving SQL instance before running the capture](design/extended-events.png)
 
 ![SQL login capture and driver comparison](design/sql-trace.png)
 
@@ -37,6 +43,8 @@ Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.
 <summary>VMware and AI support</summary>
 
 ![Optional VMware checks with PowerCLI guidance](design/vmware.png)
+
+![Editable incident and live performance settings](design/performance-settings.png)
 
 ![Reviewing the prompt and two masked support files](design/support.png)
 
@@ -55,4 +63,4 @@ Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.
 
 Keep `logs\`, `output\` and `reports\` private. All three sit beside the launcher.
 
-[HA checklist](docs/operator-guide.md#passive-site-server) · [Extended Events](docs/operator-guide.md#extended-events) · [Service helper](Invoke-SccmEndpointCheck.ps1) · [Compare identities](docs/operator-guide.md#compare-identities) · [Startup help](docs/operator-guide.md#powershell-authorization-or-endinvoke-errors) · [Testing and Blender](docs/development.md)
+[HA checklist](docs/operator-guide.md#passive-site-server) · [Service helper](Invoke-SccmEndpointCheck.ps1) · [Compare identities](docs/operator-guide.md#compare-identities) · [Startup help](docs/operator-guide.md#powershell-authorization-or-endinvoke-errors) · [Testing and Blender](docs/development.md)

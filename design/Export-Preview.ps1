@@ -102,8 +102,16 @@ try {
     $ui.Results.SelectedItem = $ui.ClocksTab
     Export-TriageFrame $ui.Window 'clocks' 894
     Show-TriageXeView $ui
-    $ui.XeBatch.Text = $ui.XeBatch.Text.Replace($ui.XePlan.Name,'SccmTriage_0123456789abcdef')
+    # Static illustration only. No receiver verification or SQL execution here.
+    $ui.XeWho.Text = 'Current Windows user  ·  SccmTriage_0123456789abcdef'
+    $ui.XeRunNote.Text = 'Operator control  ·  SCCM SQL Triage 01234567. Keep this window open during capture.'
     $ui.XeSession.Text = 'SccmTriage_0123456789abcdef'
+    $ui.XeReceiver.Text = "sql.example  ·  port 1433  ·  node db.example  ·  login Current Windows user`nVerified for five minutes. Permissions for create, start, read and drop were detected."
+    $ui.XeNotice.Background = '#E0F3ED'
+    $ui.XeConsent.IsEnabled = $true
+    $ui.XeConsent.IsChecked = $true
+    $ui.RunXe.IsEnabled = $true
+    Set-TriageStatus $ui 'Example  ·  Fictional receiver and permissions  ·  No SQL session created'
     Export-TriageFrame $ui.Window 'extended-events' 878
     Close-TriageXeView $ui
     $identityRun = [pscustomobject]@{
@@ -119,6 +127,10 @@ try {
     $ui.Results.SelectedItem = $ui.IdentityTab
     Set-TriageStatus $ui 'Example  ·  Fictional identity labels  ·  No live queries'
     Export-TriageFrame $ui.Window 'identity' 957
+    $practice = New-TriagePerfExample $cfg $null
+    Show-TriageResult $ui $practice.Run
+    Set-TriageStatus $ui 'Example  ·  Synthetic host and guest samples  ·  No vCenter connection'
+    Export-TriageFrame $ui.Window 'performance' 900
     $ui.Config.Focus = 'Site and SQL'
     Set-TriageEditing $ui $true
     Export-TriageFrame $ui.Window 'settings' 864
@@ -129,7 +141,9 @@ try {
     Export-TriageFrame $ui.Window 'sql-trace' 796
     $ui.PowerCliState.Text = 'Example · VMware.VimAutomation.Core not found.'
     $ui.SettingsTabs.SelectedItem = $ui.VmTab
-    Export-TriageFrame $ui.Window 'vmware' 874
+    Export-TriageFrame $ui.Window 'vmware' 884
+    $ui.SettingsTabs.SelectedItem = $ui.PerformanceSettings
+    Export-TriageFrame $ui.Window 'performance-settings' 922
     $ui.RuntimeInfo.Text = @(
         'Example desktop   |   PowerShell 7   |   ConsoleHost   |   FullLanguage'
         'Effective policy RemoteSigned   |   Group Policy scopes undefined in this example'

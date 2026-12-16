@@ -6,6 +6,8 @@ function Invoke-TriageOperation {
         $Settings.TraceMarker = $Existing.ProbeTag
     }
     switch ($Operation) {
+        'PerfExample' { New-TriagePerfExample $Settings $State }
+        'Monitor' { Invoke-TriageVmMonitor $Settings $State $VmCredential }
         'Report' {
             $State.Message = 'Generating the offline HTML report…'
             $State.Percent = 45

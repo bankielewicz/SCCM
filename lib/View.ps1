@@ -72,6 +72,10 @@ function Set-TriageReportState {
     $Ui.PairButton.Visibility = if ($canPair) { 'Visible' } else { 'Collapsed' }
     $Ui.Commands.Pair.IsEnabled = $canPair
     $Ui.Commands.ShowXe.IsEnabled = (Get-TriageScopes $Ui.Config.Focus).Sql
+    $Ui.Commands.WatchVm.IsEnabled = $Ui.Commands.ShowXe.IsEnabled
+    $canLink = $hasRun -and $Ui.Run.Mode -eq 'Capture' -and [object]::ReferenceEquals($Ui.Run,$Ui.LocalCapture.Run)
+    $Ui.Commands.LinkXe.IsEnabled = $canLink
+    $Ui.CaptureLink.Visibility = if ($canLink) { 'Visible' } else { 'Collapsed' }
     $Ui.Commands.PrepareSupport.IsEnabled = $hasRun
     $Ui.Commands.CopyTag.IsEnabled = $hasRun -and $Ui.Run.ProbeTag -cmatch '\ASCCM SQL Triage [a-f0-9]{8}\z' -and $Ui.Run.Checks.Id -contains 'ProbeTag'
     $Ui.CompareButton.IsEnabled = $canCompare
@@ -120,7 +124,7 @@ function Show-TriagePlan {
             New-TriageRow 'DP' 'Trace one distribution job' 'Select the distribution point, log folder and optional content ID in Settings → Distribution.' 'Windows and IIS' 'Check IIS, free space, transfer and validation. Distribution points are excluded from VMware checks.'
         }
         if ($site -and $cfg.VmwareEnabled) {
-            New-TriageRow 'VM' 'Review VMware events' 'Review exact VM names and module readiness in Settings → VMware.' 'Optional' 'Live collection requires an explicit sign-in. Review files can read VmEvents.csv without PowerCLI.'
+            New-TriageRow 'VM' 'Compare virtual hosts and guests' "Performance mode $($cfg.VmMetricMode). Review exact VM names in Settings → VMware." 'Optional' 'Choose Watch ESXi live for an interactive watch. Review files accepts VmEvents.csv and VmPerformance.csv without PowerCLI.'
         }
         if ($site) {
             New-TriageRow '01' 'Site services' 'Check Site Component Manager and SMS Executive, including service identity and state.' 'Windows' 'Compare the actual service account with the Windows login used for SQL.'
@@ -141,6 +145,7 @@ function Show-TriagePlan {
     $Ui.ClocksTab.Visibility = 'Collapsed'
     $Ui.CaptureTab.Visibility = 'Collapsed'
     $Ui.IdentityTab.Visibility = 'Collapsed'
+    Set-TriagePerfView $Ui @()
     $Ui.ChecksTab.Header = 'Collection plan'
     $Ui.ChecksList.ItemsSource = $plan
     $Ui.Timeline = @()
@@ -173,6 +178,14 @@ function Show-TriageResult {
         $subheading = $Run.Window
         $sources = if ($Run.Topology.InstallState) { '2 logs + console' } else { '2 logs' }
         Set-TriageMetrics $Ui @('EVIDENCE','SOURCES','TIMELINE','ROOT CAUSE') @($Run.Mode,$sources,"$($Run.Records.Count) rows",'Open')
+        if ($Run.Mode -eq 'Example' -and $Run.Topology.Performance.Count) {
+            Set-TriageMetrics $Ui @('EVIDENCE','ROLLUP','SERIES','ROOT CAUSE') @('Example','300 seconds','4 counters','Open')
+        }
+    } elseif ($Run.Mode -eq 'Monitor') {
+        $heading = 'ESXi watch results'
+        $series = $Run.Topology.Performance
+        $hot = @($series | Where-Object Alerts -gt 0).Count
+        Set-TriageMetrics $Ui @('GUESTS','SERIES','FLAGGED','COVERAGE GAPS') @([string]$Run.Topology.VmFacts.Count,[string]$series.Count,[string]$hot,[string]$a.Gaps)
     } elseif ($Run.Mode -eq 'Capture') {
         $heading = 'SQL Extended Events'
         $stats = $Run.Topology.Trace
@@ -201,7 +214,7 @@ function Show-TriageResult {
     if ($Run.Topology.Trace) {
         $Ui.CaptureList.ItemsSource = @(
             foreach ($check in $Run.Checks) {
-                if ($check.Id -in 'Trace','TraceScope','XeTarget','Source.SqlLogins.csv','Source.SQL/XE') {
+                if ($check.Id -in 'Trace','TraceScope','XeTarget','XeControl','XeMarker','XeLifecycle','Source.SqlLogins.csv','Source.SQL/XE') {
                     New-TriageRow $check.Status $check.Name $check.Detail $check.Category $check.Next
                 }
             }
@@ -215,6 +228,7 @@ function Show-TriageResult {
         $Ui.CaptureTab.Visibility = 'Visible'
         if ($Run.Mode -eq 'Capture') { $Ui.Results.SelectedItem = $Ui.CaptureTab }
     }
+    Set-TriagePerfView $Ui $Run.Topology.Performance -Choose:($Run.Mode -in 'Monitor','Example')
     $Ui.IdentityTab.Visibility = 'Collapsed'
     if ($Run.Mode -in 'Live','Endpoint','Comparison','Pair' -and ($Run.Checks.Id -contains 'Identity' -or $Run.Checks.Id -contains 'Database')) {
         Set-TriageIdentityRows $Ui $Run
@@ -328,21 +342,30 @@ function Close-TriageSharing {
 }
 
 function Show-TriageVmSignIn {
-    param($Ui)
+    param($Ui,[switch]$Monitor)
     $cfg = $Ui.Config
     if (!$cfg.VmwareEnabled -or !$cfg.VCenter -or !(Get-TriageScopes $cfg.Focus).Virtualization) { return $false }
     $window = Get-TriageWindow $cfg
-    if (($window.End - $window.Start).TotalHours -gt 24 -or !(Get-TriagePowerCliState).Ready) { return $false }
+    if ((!$Monitor -and ($window.End - $window.Start).TotalHours -gt 24) -or !(Get-TriagePowerCliState).Ready) { return $false }
     $targets = @(Get-TriageVmTargets $cfg)
     if (!$targets.Count) { return $false }
     $Ui.VmDestination.Text = "https://$($cfg.VCenter):$($cfg.VCenterPort)  ·  $($targets.Name -join ', ')"
+    $Ui.VmTask = if ($Monitor) { 'Monitor' } else { 'Live' }
+    $Ui.VmTitle.Text = if ($Monitor) { 'Watch ESXi live' } else { 'Optional vCenter sign-in' }
+    $Ui.SkipVm.Visibility = if ($Monitor) { 'Collapsed' } else { 'Visible' }
+    $Ui.ConnectVm.Content = if ($Monitor) { 'Start watch' } else { 'Connect and run' }
+    if ($Monitor) {
+        $sql = if ($cfg.WatchSql -and $cfg.TestLogin -and $cfg.SqlHost) { "Windows timing probe to $(Get-TriageTarget $cfg)" } else { 'SQL timing off' }
+        $Ui.VmDestination.Text += "  ·  $($cfg.WatchSeconds) s  ·  $sql"
+    }
     $Ui.VmPassword.Clear()
     $Ui.VmUser.Clear()
     $Ui.MenuBar.IsEnabled = $false
     $Ui.Workspace.Visibility = 'Collapsed'
     $Ui.VmLogin.Visibility = 'Visible'
     $null = $Ui.VmUser.Focus()
-    Set-TriageStatus $Ui 'Sign in for one run or skip VMware and continue the SCCM checks.'
+    if ($Monitor) { Set-TriageStatus $Ui 'One dedicated vCenter connection. Cancel at any time. Recent samples use UTC.' }
+    else { Set-TriageStatus $Ui 'Sign in for one run or skip VMware and continue the SCCM checks.' }
     return $true
 }
 
@@ -377,32 +400,196 @@ function Set-TriageIdentityRows {
     )
 }
 
+function Show-TriageCaptureWindow {
+    param($Ui)
+    # Only a successful run in this window can supply a folder. Never follow a
+    # path from an imported report, snapshot, SQL grid or CSV.
+    $local = $Ui.LocalCapture
+    if (!$local -or ![object]::ReferenceEquals($Ui.Run,$local.Run) -or $local.Name -cnotmatch '\ASccmTriage_[a-f0-9]{16}\z') {
+        throw 'Complete a capture in this window first. For a saved file, choose its folder in Settings.'
+    }
+    $folder = Join-Path $Ui.Paths.Output $local.Name
+    if (![IO.File]::Exists((Join-Path $folder 'SqlLogins.csv'))) { throw 'The private capture CSV is unavailable. Locate it in Settings.' }
+    $zone = [TimeZoneInfo]::FindSystemTimeZoneById($Ui.Config.SiteZone)
+    $middle = $local.Start.AddTicks([long](($local.End - $local.Start).Ticks / 2))
+    $wall = [TimeZoneInfo]::ConvertTimeFromUtc($middle,$zone)
+    if ($zone.IsAmbiguousTime($wall)) {
+        throw 'The capture spans a repeated local time. Choose a nearby unambiguous center and widen the window in Settings.'
+    }
+    Set-TriageEditing $Ui $true
+    $Ui.EditCenter.Text = $wall.ToString('yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture)
+    $Ui.EditMinutes.Text = '15'
+    $Ui.EditCsvFolder.Text = $folder
+    $Ui.EditTraceScope.SelectedItem = 'No login filter'
+    $Ui.EditTraceMarker.Text = $local.Tag
+    $Ui.SettingsTabs.SelectedItem = $Ui.TimeTab
+    Set-TriageStatus $Ui 'Capture window and SQL trace filled in. Review logs and VMware, then save settings and choose Review files or Run live checks.'
+}
+
+function Reset-TriageXeApproval {
+    param($Ui)
+    $Ui.XeVerified = $null
+    $Ui.XeConsent.IsChecked = $false
+    $Ui.XeConsent.IsEnabled = $false
+    $Ui.RunXe.IsEnabled = $false
+    $Ui.XeNotice.Background = '#EFF4F7'
+    $Ui.XeReceiver.Text = 'Verification reads the SQL server name, physical node, original login and effective permissions. It makes no changes.'
+}
+
 function Show-TriageXeView {
     param($Ui,[switch]$NewPlan)
+    if ($Ui.Worker) { return }
     if (!(Get-TriageScopes $Ui.Config.Focus).Sql) { throw 'Choose a site and SQL investigation area first.' }
-    $key = @($Ui.Config.SiteServer,$Ui.Config.PeerSite,$Ui.Config.Focus,$Ui.Config.XeSeconds,$Ui.Config.XeAllHosts) -join '|'
-    if ($NewPlan -or !$Ui.XePlan -or $Ui.XeScopeKey -ne $key) {
+    $key = @($Ui.Config.SiteServer,$Ui.Config.PeerSite,$Ui.Config.Focus,$Ui.Config.XeSeconds,$Ui.Config.XeAllHosts,
+        $Ui.Config.SqlHost,$Ui.Config.SqlInstance,$Ui.Config.Port,$Ui.Config.MultiSubnet,$Ui.Config.TestLogin) -join '|'
+    if ($NewPlan -or !$Ui.XePlan -or $Ui.XeScopeKey -ne $key -or $Ui.XeUsed) {
         $Ui.XePlan = New-TriageXePlan $Ui.Config
         $Ui.XeScopeKey = $key
+        $Ui.XeUsed = $false
         $Ui.XeBatch.Text = $Ui.XePlan.Batch
         $Ui.XeCleanup.Text = $Ui.XePlan.Cleanup
         $Ui.XeSession.Text = $Ui.XePlan.Name
         $Ui.SaveXe.IsEnabled = $true
-        $Ui.XeTabs.SelectedIndex = 0
     }
+    Reset-TriageXeApproval $Ui
+    $Ui.XeTabs.SelectedIndex = 0
     $where = Get-TriageTarget $Ui.Config
     if (!$where) { $where = 'SQL target not set' }
     $Ui.XeSummary.Text = "$where  ·  $($Ui.XePlan.Seconds) seconds  ·  $($Ui.XePlan.Scope)"
+    $Ui.XeWho.Text = "$($Ui.Account)  ·  $($Ui.XePlan.Name)"
+    $Ui.XeRunNote.Text = "Operator control  ·  $($Ui.XePlan.Tag). Keep this window open during capture."
+    if ($Ui.Config.XeAllHosts) {
+        $Ui.XeRunNote.Text = 'All client hosts selected. Unrelated login metadata may be saved in the private CSV.'
+    }
+    $Ui.VerifyXe.IsEnabled = $true
+    $Ui.XeControl.IsEnabled = $true
     $Ui.Workspace.Visibility = 'Collapsed'
     $Ui.MenuBar.IsEnabled = $false
     $Ui.XeReview.Visibility = 'Visible'
-    Set-TriageStatus $Ui 'DBA approval required for capture. Read running session uses the configured Windows SQL login.'
+    Set-TriageStatus $Ui 'Review the receiver and capture scope. Live checks never start a capture automatically.'
 }
 
 function Close-TriageXeView {
     param($Ui)
+    if ($Ui.Worker) { return }
+    Reset-TriageXeApproval $Ui
     $Ui.XeReview.Visibility = 'Collapsed'
     $Ui.Workspace.Visibility = 'Visible'
     $Ui.MenuBar.IsEnabled = $true
     Set-TriageStatus $Ui 'Back to checks. This session name remains available while the window is open.'
+}
+
+function Show-TriageXeReceiver {
+    param($Ui)
+    if ($Ui.Worker -or $Ui.XeUsed) { return }
+    Reset-TriageXeApproval $Ui
+    $Ui.XeTabs.SelectedIndex = 0
+    $Ui.XeReceiver.Text = 'Verifying receiver…'
+    Set-TriageStatus $Ui 'Checking SQL target and effective permissions with this Windows identity…'
+    try {
+        $verified = Get-TriageXeReceiver $Ui.Config $Ui.XePlan
+        $Ui.XeVerified = $verified
+        $route = $verified.Receiver
+        if ($verified.Port) { $route += "  ·  $($verified.Address) port $($verified.Port)" }
+        $message = "$route  ·  node $($verified.Node)  ·  login $($verified.Login)"
+        if ($verified.Ready) {
+            $Ui.XeNotice.Background = '#E0F3ED'
+            $Ui.XeConsent.IsEnabled = $true
+            $Ui.XeReceiver.Text = "$message`nVerified for five minutes. Permissions for create, start, read and drop were detected."
+            Set-TriageStatus $Ui 'Receiver verified. Review both SQL tabs and authorize only this session.'
+        } else {
+            $Ui.XeNotice.Background = '#FFF1DA'
+            $Ui.XeReceiver.Text = "$message`nCannot confirm $($verified.Missing). Review the target or use Save DBA scripts."
+            Set-TriageStatus $Ui 'Verification incomplete. No capture started.' -Problem
+        }
+    } catch {
+        $Ui.XeNotice.Background = '#FFF1DA'
+        $Ui.XeReceiver.Text = "No capture started. $(Protect-TriageText $_.Exception.GetBaseException().Message 310)"
+        throw
+    }
+}
+
+function Start-TriageXeWindow {
+    param($Ui)
+    if ($Ui.Worker -or $Ui.XeUsed -or !$Ui.XeConsent.IsChecked -or !$Ui.XeVerified.Ready -or $Ui.XeReview.Visibility -ne 'Visible') {
+        throw 'Verify and approve the current capture first.'
+    }
+    if ($Ui.XeSession.Text -cne $Ui.XePlan.Name) { throw 'The session to read is different from the plan. Use New session name before running.' }
+    $job = $null
+    try {
+        $job = Start-TriageCapture $Ui.Config $Ui.XePlan $Ui.XeVerified -Approved -Control:([bool]$Ui.XeControl.IsChecked) -Confirm:$false
+        if (!$job) { Set-TriageStatus $Ui 'Capture was not started.'; return }
+    } catch {
+        Reset-TriageXeApproval $Ui
+        $Ui.XeNotice.Background = '#FFF1DA'
+        $Ui.XeReceiver.Text = Protect-TriageText $_.Exception.GetBaseException().Message 400
+        throw
+    }
+    $Ui.Worker = [pscustomobject]@{ Task = 'Capture'; Capture = $job; Cancelled = $false; Progress = @{ Message = 'Capture.sql' } }
+    $Ui.XeUsed = $true
+    $Ui.XeVerified = $null
+    $Ui.XeTabs.SelectedIndex = 0
+    foreach ($button in 'NewXe','RunXe','VerifyXe','XeConsent','XeControl','XeFooter','SaveXe') { $Ui[$button].IsEnabled = $false }
+    Set-TriageBusy $Ui $true
+    $Ui.ActivityLabel.Text = 'SQL CAPTURE'
+    $Ui.StopButton.Content = 'Cancel and clean up'
+    $Ui.Progress.Value = 0
+    $Ui.XeRunNote.Text = "Starting capture on $($job.Verified.Receiver). Recovery files saved in $($job.Folder)"
+    Set-TriageStatus $Ui 'Waiting for the SQL start receipt…'
+    $Ui.Timer.Start()
+}
+
+function Update-TriageXeWindow {
+    param($Ui)
+    $job = $Ui.Worker.Capture
+    if (!$job) { return }
+    Update-TriageCapture $job
+    if ($job.Phase -in 'Starting','Running') {
+        $elapsed = [int][Math]::Floor($job.Clock.Elapsed.TotalSeconds)
+        $Ui.Progress.Value = [Math]::Min(99,100.0 * $elapsed / $job.Plan.Seconds)
+        $remaining = [Math]::Max(0,($job.Plan.Seconds - $elapsed))
+        $message = "Waiting for SQL to start the session  ·  $elapsed s"
+        if ($job.Phase -eq 'Running') {
+            $message = "Capturing on $($job.Verified.Receiver)  ·  about $remaining s left. Observe the SCCM retry now."
+        }
+        if ($job.Cancel) { $message = 'Cancelling and verifying session removal. Keep this window open.' }
+        $Ui.XeRunNote.Text = $message
+        Set-TriageStatus $Ui $message
+        return
+    }
+    $Ui.Timer.Stop()
+    $Ui.Worker = $null
+    Set-TriageBusy $Ui $false
+    $Ui.MenuBar.IsEnabled = $false
+    $Ui.ActivityLabel.Text = 'DIAGNOSTICS'
+    $Ui.StopButton.Content = 'Cancel run'
+    $Ui.XeFooter.IsEnabled = $true
+    $Ui.NewXe.IsEnabled = $true
+    Reset-TriageXeApproval $Ui
+    if ($job.Phase -eq 'Finished') {
+        Close-TriageXeView $Ui
+        $Ui.LocalCapture = @{
+            Run = $job.Result.Run; Name = $job.Plan.Name
+            Start = $job.Context.Window.Start; End = $job.Context.Window.End
+            Tag = if ($job.Control) { $job.Plan.Tag } else { '' }
+        }
+        Show-TriageReply $Ui 'Capture' @($job.Result)
+        if (!$job.Result.LogProblem) {
+            $message = if ($job.Result.Run.Checks.Id -contains 'XeMarker') { 'Control missing. Review capture coverage.' } else { 'Capture complete.' }
+            Set-TriageStatus $Ui "$message Session removed. Private CSV under output\$($job.Plan.Name)."
+        }
+    } else {
+        $Ui.XeTabs.SelectedIndex = 0
+        $Ui.XeNotice.Background = '#FFF1DA'
+        $outcome = 'Session removal confirmed.'
+        if (!$job.Confirmed) {
+            $outcome = "Removal unconfirmed. Have the DBA verify $($job.Plan.Name) on $($job.Verified.Receiver) and review its paired Cleanup.sql."
+            $Ui.ClosePending = $false
+        }
+        $Ui.XeReceiver.Text = "$($job.Phase). $outcome"
+        $Ui.XeRunNote.Text = "Files in $($job.Folder). Select New session name for another run."
+        if ($job.Phase -eq 'Failed') { $Ui.XeRunNote.Text += " $($job.Failure)" }
+        Set-TriageStatus $Ui "$($job.Phase). $outcome" -Problem:(!$job.Confirmed -or $job.Phase -eq 'Failed')
+    }
+    if ($Ui.ClosePending) { $Ui.Window.Close() }
 }

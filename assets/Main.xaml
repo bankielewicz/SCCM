@@ -14,7 +14,7 @@
                     </Viewbox>
                     <TextBlock Foreground="White" FontSize="20" FontWeight="SemiBold" Text="SCCM SQL Triage" VerticalAlignment="Center"/>
                     <Border Background="#193E4E" CornerRadius="4" Padding="9,4" Margin="17,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="READ ONLY" FontWeight="Bold" FontSize="10.5" Foreground="#83E3D6"/>
+                        <TextBlock x:Name="ActivityLabel" Text="DIAGNOSTICS" FontWeight="Bold" FontSize="10.5" Foreground="#83E3D6"/>
                     </Border>
                 </StackPanel>
                 <StackPanel x:Name="MenuBar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -30,6 +30,9 @@
                                 <Separator/>
                                 <MenuItem Header="Compare _HA nodes…" Tag="Pair"/>
                                 <MenuItem Header="SQL _Extended Events…" Tag="ShowXe"/>
+                                <MenuItem Header="Correlate this capture…" Tag="LinkXe"/>
+                                <MenuItem Header="Watch ESXi _live…" Tag="WatchVm"/>
+                                <MenuItem Header="ESXi latency example" Tag="PerfExample"/>
                                 <MenuItem Header="Copy SQL capture _marker" Tag="CopyTag"/>
                                 <MenuItem Header="Export endpoint settings" Tag="ExportTarget"/>
                                 <MenuItem Header="PowerShell _diagnostics" Tag="Runtime"/>
@@ -140,13 +143,48 @@
                         <TabItem x:Name="StepsTab" Header="Next steps"><ListBox x:Name="StepsList" Style="{DynamicResource Rows}" AutomationProperties.Name="Next steps"/></TabItem>
                         <TabItem x:Name="WhysTab" Header="5 Whys"><ListBox x:Name="WhysList" Style="{DynamicResource Rows}" AutomationProperties.Name="Root cause analysis"/></TabItem>
                         <TabItem x:Name="CaptureTab" Header="SQL trace" Visibility="Collapsed">
-                            <ListBox x:Name="CaptureList" Style="{DynamicResource Rows}" AutomationProperties.Name="SQL capture findings"/>
+                            <DockPanel>
+                                <WrapPanel x:Name="CaptureLink" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,4,0,10">
+                                    <Button x:Name="LinkXe" Content="Correlate this capture…" Padding="12,7" Margin="0,0,12,0"/>
+                                    <TextBlock Text="Review the same window with site logs and optional ESXi history." VerticalAlignment="Center" Style="{DynamicResource Subtle}" TextWrapping="Wrap"/>
+                                </WrapPanel>
+                                <ListBox x:Name="CaptureList" Style="{DynamicResource Rows}" AutomationProperties.Name="SQL capture findings"/>
+                            </DockPanel>
                         </TabItem>
                         <TabItem x:Name="IdentityTab" Header="SQL identity" Visibility="Collapsed">
                             <ListBox x:Name="IdentityList" Style="{DynamicResource Rows}" AutomationProperties.Name="SQL identity and service comparison"/>
                         </TabItem>
                         <TabItem x:Name="ClocksTab" Header="Clocks" Visibility="Collapsed">
                             <ListBox x:Name="ClocksList" Style="{DynamicResource Rows}" AutomationProperties.Name="Clock alignment"/>
+                        </TabItem>
+                        <TabItem x:Name="PerfTab" Header="Performance" Visibility="Collapsed">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="16,10,16,14">
+                                    <DockPanel Margin="0,0,0,9">
+                                        <TextBlock DockPanel.Dock="Left" Text="Series" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock x:Name="PerfCount" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#486375" Margin="12,0,0,0"/>
+                                        <ComboBox x:Name="PerfPicker" DisplayMemberPath="Display" AutomationProperties.Name="Performance series" MaxDropDownHeight="290"/>
+                                    </DockPanel>
+                                    <Border CornerRadius="7" Background="#F2F7F9" Padding="15,10">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <TextBlock x:Name="PerfFlag" DockPanel.Dock="Right" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#096F65" Margin="10,0,0,0"/>
+                                                <TextBlock x:Name="PerfHeadline" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
+                                            <TextBlock x:Name="PerfNumbers" Margin="0,5,0,4" TextWrapping="Wrap" FontSize="13" Foreground="#405F72"/>
+                                            <Viewbox Height="99" Stretch="Fill" HorizontalAlignment="Stretch" Margin="0,4">
+                                                <Canvas x:Name="PerfChart" Width="820" Height="100" ClipToBounds="True" Background="Transparent" AutomationProperties.Name="UTC sample trend"/>
+                                            </Viewbox>
+                                            <DockPanel>
+                                                <TextBlock x:Name="PerfEnd" DockPanel.Dock="Right" FontSize="12" Foreground="#486375"/>
+                                                <TextBlock x:Name="PerfBegin" FontSize="12" Foreground="#486375"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock x:Name="PerfEvidence" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,4" Foreground="#164056"/>
+                                    <TextBlock x:Name="PerfWhy" TextWrapping="Wrap" Style="{DynamicResource Subtle}" LineHeight="19"/>
+                                </StackPanel>
+                            </ScrollViewer>
                         </TabItem>
                         <TabItem x:Name="GuideTab" Header="Field guide"><ListBox x:Name="GuideList" Style="{DynamicResource Rows}" AutomationProperties.Name="SCCM field guide"/></TabItem>
                     </TabControl>
@@ -159,17 +197,41 @@
                 <Button x:Name="NewXe" Content="New session name" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                 <StackPanel>
                     <TextBlock Text="SQL Extended Events" Style="{DynamicResource Heading}"/>
-                    <TextBlock Text="The GUI only reads data. The DBA reviews and runs Capture.sql in SSMS on the receiving instance." TextWrapping="Wrap" Style="{DynamicResource Subtle}" Margin="0,4,10,0"/>
+                    <TextBlock Text="Use the verified receiver below or save the matched scripts for your DBA. Reading an existing capture is read-only." TextWrapping="Wrap" Style="{DynamicResource Subtle}" Margin="0,4,10,0"/>
                 </StackPanel>
             </DockPanel>
             <Border Grid.Row="1" Background="#DFEFEE" CornerRadius="7" Padding="16,12" Margin="0,0,0,14">
                 <StackPanel>
                     <TextBlock x:Name="XeSummary" Foreground="#0B5C58" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    <TextBlock TextWrapping="Wrap" LineHeight="20" Foreground="#224555" Margin="0,5,0,0" Text="Save both scripts. Keep SSMS connected, run a fresh probe during the capture, then export the final grid with headers as UTF-8 CSV. If interrupted, verify the session and run its matching Cleanup.sql. Review host scope and duration under Settings → SQL trace."/>
+                    <TextBlock TextWrapping="Wrap" LineHeight="20" Foreground="#224555" Margin="0,5,0,0" Text="Adjust the host filter and duration in Settings → SQL trace. Files are saved beside the launcher under output."/>
                 </StackPanel>
             </Border>
             <Border Grid.Row="2" Style="{DynamicResource Panel}" Padding="0,0,0,4">
                 <TabControl x:Name="XeTabs">
+                    <TabItem Header="Run capture" x:Name="XeRunTab">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="19,12,19,16">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button x:Name="VerifyXe" DockPanel.Dock="Right" VerticalAlignment="Center" Content="Verify receiver" Margin="16,0,0,0" ToolTip="Check the Windows SQL login, destination and effective permissions without creating a session."/>
+                                    <StackPanel>
+                                        <TextBlock Text="1   Confirm the receiving SQL instance" Style="{DynamicResource Section}"/>
+                                        <TextBlock x:Name="XeWho" TextWrapping="Wrap" Style="{DynamicResource Subtle}" Margin="0,5,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border x:Name="XeNotice" Background="#EFF4F7" CornerRadius="5" Padding="13,9" Margin="0,1,0,13">
+                                    <TextBlock x:Name="XeReceiver" TextWrapping="Wrap" LineHeight="20" Foreground="#203E51"/>
+                                </Border>
+                                <TextBlock Text="2   Review Capture.sql and authorize this run" Style="{DynamicResource Section}"/>
+                                <TextBlock Text="Creates a temporary server event session. Captures login metadata and selected errors in memory. SQL text is not requested. The final grid is saved privately and the session is removed. A disconnect may require DBA cleanup." Style="{DynamicResource Subtle}" LineHeight="19" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                <CheckBox x:Name="XeControl" Content="Send one tagged Windows login from this computer to verify the capture" IsChecked="True" Margin="0,4,0,9"/>
+                                <CheckBox x:Name="XeConsent" Content="I authorize this capture on the verified receiver for the scope shown above" FontWeight="SemiBold" IsEnabled="False" Margin="0,0,0,12"/>
+                                <DockPanel>
+                                    <Button x:Name="RunXe" Content="Run Capture.sql" DockPanel.Dock="Left" Style="{DynamicResource Primary}" Margin="0,0,14,0" IsEnabled="False"/>
+                                    <TextBlock x:Name="XeRunNote" VerticalAlignment="Center" Style="{DynamicResource Subtle}" TextWrapping="Wrap" LineHeight="19"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
                     <TabItem Header="Capture.sql">
                         <TextBox x:Name="XeBatch" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderThickness="0" FontFamily="Consolas" FontSize="13" Padding="16,10" VerticalContentAlignment="Top" AutomationProperties.Name="DBA capture batch"/>
                     </TabItem>
@@ -178,7 +240,7 @@
                     </TabItem>
                 </TabControl>
             </Border>
-            <Grid Grid.Row="3" Margin="0,14,0,0">
+            <Grid x:Name="XeFooter" Grid.Row="3" Margin="0,14,0,0">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <DockPanel Margin="0,0,0,10">
                     <Button x:Name="LiveXe" Content="Read running session" DockPanel.Dock="Right" Margin="12,0,0,0" ToolTip="Read only. Uses this Windows identity and the configured SQL connection."/>
@@ -189,7 +251,7 @@
                     <Button x:Name="CloseXe" Content="Back to checks" DockPanel.Dock="Left"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="SaveXe" Content="Save DBA scripts" Margin="8,0"/>
-                        <Button x:Name="FileXe" Content="Open capture CSV…" Style="{DynamicResource Primary}"/>
+                        <Button x:Name="FileXe" Content="Open capture CSV…"/>
                     </StackPanel>
                 </DockPanel>
             </Grid>
@@ -237,7 +299,7 @@
         <Grid x:Name="VmLogin" Grid.Row="1" Visibility="Collapsed">
             <Border MaxWidth="620" VerticalAlignment="Center" Style="{DynamicResource Panel}" Padding="26">
                 <StackPanel>
-                    <TextBlock Text="Optional vCenter sign-in" Style="{DynamicResource Heading}"/>
+                    <TextBlock x:Name="VmTitle" Text="Optional vCenter sign-in" Style="{DynamicResource Heading}"/>
                     <TextBlock TextWrapping="Wrap" x:Name="VmDestination" FontWeight="SemiBold" Margin="0,14,0,8"/>
                     <TextBlock Text="Confirm this is your approved vCenter and use a read-only account. Credentials stay in memory for this run. You can continue without VMware." Style="{DynamicResource Subtle}" TextWrapping="Wrap"/>
                     <TextBlock Text="vCenter user" Margin="0,16,0,6"/>

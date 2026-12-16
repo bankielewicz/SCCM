@@ -74,6 +74,9 @@ function Test-TriageCatalog {
             $timeWatch = [Diagnostics.Stopwatch]::StartNew()
             $session = Get-TriageSqlSession $connection $cfg.Timeout
             $timeWatch.Stop()
+            if ($Context.Mode -eq 'Live') {
+                Add-TriageSqlTiming $Context $Kind $timeStart $elapsed $timeWatch.Elapsed.TotalMilliseconds
+            }
             if (!$session -or $session.Catalog -ne $catalog) { throw 'The requested database could not be verified.' }
             $identity = $session.LoginName
             $details = "$identity / $($session.Authentication) / $($session.InstanceName) / $catalog / $($session.Transport) $($session.LocalPort) / $elapsed ms"

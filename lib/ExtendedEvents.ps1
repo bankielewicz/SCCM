@@ -1,5 +1,5 @@
-﻿# The GUI executes only the read query with a bound session name. The separate
-# DBA batch is saved as text. No login predicate, statement text or event files.
+﻿# The viewer only uses a parameterized query. Explicit, verified GUI captures and
+# the SSMS fallback use the same generated batch. No SQL text action or event files.
 function Get-TriageXeReadQuery {
     @'
 SET NOCOUNT ON;
@@ -46,9 +46,12 @@ ORDER BY seq, timestamp_utc;
 }
 
 function New-TriageXePlan {
-    param($Config)
+    param($Config, [string]$SessionName = '')
     Assert-TriageSettings $Config
-    $id = 'SccmTriage_' + [guid]::NewGuid().ToString('N').Substring(0,16)
+    if (!$SessionName) { $SessionName = 'SccmTriage_' + [guid]::NewGuid().ToString('N').Substring(0,16) }
+    if ($SessionName -cnotmatch '\ASccmTriage_[a-f0-9]{16}\z') { throw 'Invalid SQL capture name.' }
+    $id = $SessionName
+    $tag = 'SCCM SQL Triage ' + $id.Substring(11,8)
     $seconds = [int]$Config.XeSeconds
     $duration = [timespan]::FromSeconds($seconds).ToString('hh\:mm\:ss')
     $filter = ''
@@ -61,7 +64,7 @@ function New-TriageXePlan {
             if ($name -notmatch '\A[a-zA-Z0-9_.-]+\z') { throw 'Check the server names before creating a capture.' }
             "([sqlserver].[client_hostname]=N'$name')"
         }
-        $filter = ' WHERE (' + ($tests -join ' OR ') + ')'
+        $filter = ' WHERE (' + ($tests -join ' OR ') + " OR ([sqlserver].[client_app_name]=N'$tag'))"
         $scope = "Client host filter for login and error events / $($names -join ', ')"
     }
     $actions = 'ACTION(sqlserver.client_hostname,sqlserver.client_app_name,sqlserver.server_principal_name,sqlserver.nt_username)'
@@ -88,7 +91,8 @@ END;
     $read = Get-TriageXeReadQuery
     $project = Get-TriageXeProjection
     $batch = @"
--- DBA review required. Run this entire batch in SSMS on the intended receiving SQL Server.
+-- Review the receiver and run this batch in the GUI or in one SSMS window.
+-- Tool control $tag is also included in a filtered capture.
 -- $scope. Window $seconds seconds. No login-name predicate.
 -- Memory only. Errors can include sensitive messages in memory. Output omits messages and SQL text.
 -- Save the result grid WITH headers as UTF-8 SqlLogins.csv. Keep the export private.
@@ -97,6 +101,7 @@ END;
 USE [master];
 SET NOCOUNT ON;
 DECLARE @session sysname = N'$id', @created bit = 0, @sql nvarchar(max);
+DECLARE @owned int, @started datetime, @handle varbinary(8);
 IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = @session)
     THROW 50001, 'Session name already in use. Generate a new plan.', 1;
 BEGIN TRY
@@ -104,11 +109,22 @@ BEGIN TRY
         CASE WHEN TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) >= 17 THEN N', MAX_DURATION=$($seconds + 60) SECONDS' ELSE N'' END, N');');
     EXEC sys.sp_executesql @sql;
     SET @created = 1;
+    SELECT @owned = event_session_id FROM sys.server_event_sessions WHERE name = @session;
     SET @sql = CONCAT(N'ALTER EVENT SESSION ', QUOTENAME(@session), N' ON SERVER STATE=START;');
     EXEC sys.sp_executesql @sql;
+    SELECT @started = create_time, @handle = address FROM sys.dm_xe_sessions WHERE name = @session;
+    IF @owned IS NULL OR @started IS NULL OR @handle IS NULL THROW 50003, 'Could not verify capture ownership.', 1;
+    -- One acknowledgement for the desktop timer. SSMS receives just the final grid.
+    IF APP_NAME() = N'SCCM XE Capture'
+        SELECT @session AS capture_name, @owned AS capture_id, @started AS capture_started,
+               CONVERT(varchar(18), @handle, 1) AS capture_handle, SYSUTCDATETIME() AS sql_utc;
     RAISERROR(N'Capture started. Run the control now, then observe the site retry.', 10, 1) WITH NOWAIT;
     WAITFOR DELAY '$duration';
 
+    IF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions AS e JOIN sys.dm_xe_sessions AS d ON d.name = e.name
+                   WHERE e.name = @session AND e.event_session_id = @owned AND d.address = @handle
+                     AND d.create_time BETWEEN DATEADD(second,-1,@started) AND DATEADD(second,1,@started))
+        THROW 50004, 'The running session changed. Review it on this instance.', 1;
 $read
     SET @sql = CONCAT(N'DROP EVENT SESSION ', QUOTENAME(@session), N' ON SERVER;');
     EXEC sys.sp_executesql @sql;
@@ -117,7 +133,9 @@ $read
 $project
 END TRY
 BEGIN CATCH
-    IF @created = 1 AND EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = @session)
+    IF @created = 1 AND EXISTS (SELECT 1 FROM sys.server_event_sessions AS e LEFT JOIN sys.dm_xe_sessions AS d ON d.name = e.name
+                               WHERE e.name = @session AND e.event_session_id = @owned AND (@started IS NULL OR
+                                     (d.address = @handle AND d.create_time BETWEEN DATEADD(second,-1,@started) AND DATEADD(second,1,@started))))
     BEGIN
         SET @sql = CONCAT(N'DROP EVENT SESSION ', QUOTENAME(@session), N' ON SERVER;');
         EXEC sys.sp_executesql @sql;
@@ -125,7 +143,7 @@ BEGIN CATCH
     THROW;
 END CATCH;
 "@
-    [pscustomobject]@{ Name = $id; Seconds = $seconds; Scope = $scope; Batch = $batch; Cleanup = $cleanup }
+    [pscustomobject]@{ Name = $id; Seconds = $seconds; Scope = $scope; Batch = $batch; Cleanup = $cleanup; Tag = $tag }
 }
 
 function Export-TriageXePlan {

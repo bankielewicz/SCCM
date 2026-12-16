@@ -118,7 +118,7 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-                <TabItem Header="Time and limits">
+                <TabItem x:Name="TimeTab" Header="Time and limits">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="23,17,12,18">
                             <TextBlock Text="Incident window" Style="{DynamicResource Section}"/>
@@ -257,7 +257,7 @@
                                         <Button DockPanel.Dock="Right" x:Name="PickCsvFolder" Content="Browse…" Padding="12,5" Margin="9,0,0,0"/>
                                         <TextBox x:Name="EditCsvFolder" AutomationProperties.Name="CSV exports folder"/>
                                     </DockPanel>
-                                    <TextBlock Text="SqlLogins.csv and optional VmEvents.csv." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                    <TextBlock Text="SqlLogins.csv, VmEvents.csv and VmPerformance.csv." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="0,0,22,12">
                                     <TextBlock Text="Earlier probe marker" FontWeight="SemiBold" Margin="0,0,0,5"/>
@@ -268,7 +268,7 @@
                             <WrapPanel Margin="0,3,0,14">
                                 <TextBlock Text="XE duration (30–300 s)" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 <TextBox x:Name="EditXeSeconds" MaxLength="3" Width="75" Margin="13,0,25,0" AutomationProperties.Name="Extended Events duration"/>
-                                <CheckBox x:Name="EditXeAllHosts" Content="Include all client hosts in the DBA batch" VerticalAlignment="Center" ToolTip="Increases volume and can capture unrelated login metadata. Requires DBA review."/>
+                                <CheckBox x:Name="EditXeAllHosts" Content="Include all client hosts in the capture" VerticalAlignment="Center" ToolTip="Increases volume and can capture unrelated login metadata. Requires DBA review."/>
                             </WrapPanel>
                             <CheckBox x:Name="EditTestOdbc" Content="Compare ODBC Driver 18 using the same Windows login" Margin="0,2,0,9"/>
                             <Border CornerRadius="6" Background="#E9F5F3" Padding="15,11" Margin="0,7,20,6">
@@ -313,11 +313,11 @@
                 <TabItem x:Name="VmTab" Header="VMware">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="23,17,15,16">
-                            <TextBlock Text="Virtual machine health and events" Style="{DynamicResource Section}"/>
-                            <TextBlock Text="Optional for site and SQL profiles. Enter exact inventory names. For offline review, put VmEvents.csv in the SQL trace exports folder." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,0,12,15"/>
+                            <TextBlock Text="VMware guests, ESXi and PowerCLI" Style="{DynamicResource Section}"/>
+                            <TextBlock Text="Enter exact VM inventory names. Use Performance for history and live watch settings. Offline review accepts VmEvents.csv and VmPerformance.csv in the SQL trace folder." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,0,12,15"/>
                             <WrapPanel Margin="0,0,0,12">
                                 <CheckBox x:Name="EditVmwareEnabled" Content="Review vCenter during live checks" Margin="0,0,32,0"/>
-                                <CheckBox x:Name="EditHostEvents" Content="Include current ESXi host events"/>
+                                <CheckBox x:Name="EditHostEvents" Content="Include ESXi events for incident hosts"/>
                             </WrapPanel>
                             <UniformGrid Columns="3">
                                 <StackPanel Margin="0,0,22,12">
@@ -357,6 +357,66 @@
                             </DockPanel>
                             <Border CornerRadius="6" Background="#E9F5F3" Padding="15,11" Margin="0,7,20,6">
                                 <TextBlock Text="No automatic installs. Live checks use a visible sign-in for one run and a window of up to 24 hours. Distribution points are excluded." TextWrapping="Wrap" Foreground="#165B55" LineHeight="20"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem x:Name="PerformanceSettings" Header="Performance">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,16,24,16">
+                            <TextBlock Text="ESXi performance and SQL timing" Style="{DynamicResource Section}"/>
+                            <TextBlock Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,5,0,12" Text="Select guests and enable live collection under VMware. History follows Time and limits, up to 24 hours. Recent samples use the real-time feed. Both depend on vCenter retention and statistics level."/>
+                            <WrapPanel Margin="0,0,0,14">
+                                <TextBlock Text="Live checks" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <ComboBox x:Name="EditVmMetricMode" Width="205" AutomationProperties.Name="Performance collection mode"/>
+                                <CheckBox x:Name="EditHostPerformance" Content="Include ESXi host counters" Margin="24,0,0,0" VerticalAlignment="Center"/>
+                            </WrapPanel>
+                            <TextBlock Text="Historical ESXi hosts" FontWeight="SemiBold"/>
+                            <TextBlock Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,8" Text="Optional exact inventory names for hosts at incident time. Blank uses migration candidates or the current host, labeled unverified. Hosts are queried only through your selected vCenter."/>
+                            <UniformGrid Columns="3" Margin="0,0,-16,12">
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="Site host" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditSiteEsxi" AutomationProperties.Name="Site incident ESXi host"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="HA peer host" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditPeerEsxi" AutomationProperties.Name="Peer incident ESXi host"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="SQL host" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditSqlEsxi" AutomationProperties.Name="SQL incident ESXi host"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock Text="Review thresholds" FontWeight="SemiBold" Margin="0,0,0,7"/>
+                            <UniformGrid Columns="4" Margin="0,0,-16,10">
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="CPU ready / vCPU %" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditVmReadyPct" MaxLength="3" AutomationProperties.Name="CPU ready percent per vCPU"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="CPU usage %" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditVmCpuPct" MaxLength="3" AutomationProperties.Name="CPU usage percent"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="Disk latency (ms)" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditVmDiskMs" MaxLength="4" AutomationProperties.Name="Highest disk latency in milliseconds"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="SQL timing (ms)" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="EditSqlSlowMs" MaxLength="5" AutomationProperties.Name="SQL timing threshold in milliseconds"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <TextBlock Style="{DynamicResource Subtle}" TextWrapping="Wrap" Text="Use your baseline. Tune these values to your environment. Swapping and dropped packets also appear for review. Missing samples indicate a gap." Margin="0,0,0,14"/>
+                            <Border Background="#E9F5F3" CornerRadius="6" Padding="16,12">
+                                <StackPanel>
+                                    <TextBlock Text="Investigation → Watch ESXi live" FontWeight="SemiBold" Foreground="#105F58" Margin="0,0,0,8"/>
+                                    <WrapPanel>
+                                        <TextBlock Text="Watch duration (20–300 s)" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                        <TextBox x:Name="EditWatchSeconds" MaxLength="3" Width="74" AutomationProperties.Name="Live watch seconds"/>
+                                        <CheckBox x:Name="EditWatchSql" Content="Time a separate Windows login to SQL master" VerticalAlignment="Center" Margin="18,0,0,0"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Refreshes about every 20 seconds. Optional SQL timing runs as the operator from this computer. It does not start Extended Events." TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#155953"/>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
