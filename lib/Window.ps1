@@ -1,6 +1,6 @@
 ﻿function Set-TriageBusy {
     param($Ui, [bool]$Busy)
-    $Ui.MenuBar.IsEnabled = !$Busy
+    $Ui.MenuBar.IsEnabled = !$Busy -and $Ui.Preferences.Visibility -ne 'Visible'
     $Ui.Navigation.IsEnabled = !$Busy
     $Ui.ActionBar.IsEnabled = !$Busy
     $Ui.Progress.Visibility = if ($Busy) { 'Visible' } else { 'Collapsed' }
@@ -8,49 +8,92 @@
     $Ui.StopButton.IsEnabled = $Busy
 }
 
+function Show-TriageExecution {
+    param($Ui, [string]$Problem = '')
+    if ($Ui.Preferences.Visibility -ne 'Visible') { Set-TriageEditing $Ui $true }
+    $Ui.SettingsTabs.SelectedItem = $Ui.RuntimeTab
+    $Ui.RuntimeInfo.Text = Get-TriageExecutionInfo
+    $Ui.RuntimeProblem.Text = $Problem
+}
+
 function Write-TriageUiError {
     param($Ui, $Record)
-    $problem = Protect-TriageText $Record.Exception.Message
+    $failure = Get-TriageErrorInfo $Record $Ui.Worker
+    $problem = $failure.Detail
+    $log = [pscustomobject]@{ Level = $Ui.Config.LogLevel; LogFile = $Ui.UiLog; LogProblem = '' }
+    Write-TriageLog $log Normal "$($failure.Stage) | $problem"
+    Write-TriageLog $log Debug $Record.ScriptStackTrace
+    if ($failure.Authorization) {
+        Show-TriageExecution $Ui "PowerShell authorization failed during $($failure.Stage). $problem"
+        Write-TriageLog $log Normal $Ui.RuntimeInfo.Text
+        $problem = 'PowerShell authorization failed. Review the PowerShell tab with the Windows administrator.'
+    }
     Set-TriageStatus $Ui $problem -Problem
     if ($Ui.Preferences.Visibility -eq 'Visible') { $Ui.Validation.Text = $problem }
-    $log = [pscustomobject]@{ Level = $Ui.Config.LogLevel; LogFile = $Ui.UiLog; LogProblem = '' }
-    Write-TriageLog $log Normal $problem
-    Write-TriageLog $log Debug $Record.ScriptStackTrace
     if ($log.LogProblem) { Set-TriageStatus $Ui "$problem  /  Log unavailable: $($log.LogProblem)" -Problem }
+}
+
+function Show-TriageReply {
+    param($Ui, [string]$Task, [object[]]$Items)
+    if ($Items.Count -ne 1) { throw "Unexpected collector response count: $($Items.Count)." }
+    if ($Task -eq 'Report') {
+        $Ui.ReportPath = [string]$Items[0]
+        Set-TriageReportState $Ui
+        Set-TriageStatus $Ui "Saved $($Ui.ReportPath)"
+    } else {
+        Show-TriageResult $Ui $Items[0].Run
+        if ($Items[0].LogProblem) { Set-TriageStatus $Ui "Script logging unavailable: $($Items[0].LogProblem)" -Problem }
+    }
 }
 
 function Start-TriageWorker {
     param($Ui, [string]$Task, [string]$InputPath = '')
     if ($Ui.Worker) { return }
-    $progress = [hashtable]::Synchronized(@{ Percent = 0; Message = 'Starting…' })
+    $progress = [hashtable]::Synchronized(@{ Percent = 0; Message = 'Starting…'; Failure = '' })
+    if ($Ui.Config.RunInWindow) {
+        # Use the functions already loaded by the authorized launcher. No retry after a denial.
+        $Ui.Worker = [pscustomobject]@{ Task = $Task; Progress = $progress; Pipe = $null }
+        Set-TriageBusy $Ui $true
+        $Ui.StopButton.Visibility = 'Collapsed'
+        $Ui.Window.Cursor = [Windows.Input.Cursors]::Wait
+        try {
+            $progress.Message = 'Running in the main window'
+            Set-TriageStatus $Ui 'Working in this window. Wait for the operation to finish.'
+            $items = @(Invoke-TriageOperation $Ui.Config.PSObject.Copy() $Task $progress $Ui.Run $InputPath)
+            Show-TriageReply $Ui $Task $items
+        } catch { Write-TriageUiError $Ui $_ }
+        finally {
+            $Ui.Worker = $null
+            $Ui.Window.Cursor = $null
+            Set-TriageBusy $Ui $false
+        }
+        return
+    }
     $work = {
         param($HomeFolder, $Settings, $Operation, $State, $Existing, $File)
         $ErrorActionPreference = 'Stop'
-        . (Join-Path $HomeFolder 'lib\Load.ps1')
-        switch ($Operation) {
-            'Report' {
-                $State.Message = 'Generating the offline HTML report…'
-                $State.Percent = 45
-                Export-TriageReport $Existing $Settings.LogLevel
-            }
-            'Open' {
-                $State.Message = 'Reading saved evidence…'
-                $State.Percent = 35
-                [pscustomobject]@{ Run = Read-TriageSnapshot $File }
-            }
-            'Compare' {
-                $State.Message = 'Checking both identities and SQL targets…'
-                $State.Percent = 30
-                Merge-TriageEndpoint $Existing (Read-TriageSnapshot $File) $Settings
-            }
-            default { Invoke-TriageRun $Settings $Operation $State }
+        try {
+            $State.Message = 'Authorizing the background libraries'
+            . (Join-Path $HomeFolder 'lib\Load.ps1')
+            $State.Message = 'Starting the operation'
+            Invoke-TriageOperation $Settings $Operation $State $Existing $File
+        } catch {
+            $State.Failure = "$($_.FullyQualifiedErrorId) / $([IO.Path]::GetFileName($_.InvocationInfo.ScriptName)) / line $($_.InvocationInfo.ScriptLineNumber)"
+            throw
         }
     }
     $pipe = [powershell]::Create()
+    $space = $null
     try {
+        # Keep the interactive PowerShell host and normal authorization checks.
+        $space = [runspacefactory]::CreateRunspace($Host)
+        $space.ApartmentState = 'STA'
+        $space.ThreadOptions = 'ReuseThread'
+        $space.Open()
+        $pipe.Runspace = $space
         $null = $pipe.AddScript($work.ToString()).AddArgument($script:TriageHome).AddArgument($Ui.Config.PSObject.Copy()).AddArgument($Task).AddArgument($progress).AddArgument($Ui.Run).AddArgument($InputPath)
         $Ui.Worker = [pscustomobject]@{
-            Pipe = $pipe; Async = $pipe.BeginInvoke(); Progress = $progress; Task = $Task; Cancelled = $false
+            Pipe = $pipe; Space = $space; Async = $pipe.BeginInvoke(); Progress = $progress; Task = $Task; Cancelled = $false
         }
         Set-TriageBusy $Ui $true
         $Ui.Progress.Value = 0
@@ -58,6 +101,7 @@ function Start-TriageWorker {
         $Ui.Timer.Start()
     } catch {
         $pipe.Dispose()
+        if ($space) { $space.Dispose() }
         $Ui.Worker = $null
         Set-TriageBusy $Ui $false
         throw
@@ -66,7 +110,7 @@ function Start-TriageWorker {
 
 function Stop-TriageWorker {
     param($Ui)
-    if (!$Ui.Worker -or $Ui.Worker.Cancelled) { return }
+    if (!$Ui.Worker -or !$Ui.Worker.Pipe -or $Ui.Worker.Cancelled) { return }
     $Ui.Worker.Cancelled = $true
     $Ui.StopButton.IsEnabled = $false
     Set-TriageStatus $Ui 'Cancelling after the current Windows or SQL call returns…'
@@ -76,7 +120,7 @@ function Stop-TriageWorker {
 function Update-TriageWorker {
     param($Ui)
     $job = $Ui.Worker
-    if (!$job) { return }
+    if (!$job -or !$job.Pipe) { return }
     if (!$job.Async.IsCompleted) {
         $Ui.Progress.Value = $job.Progress.Percent
         if (!$job.Cancelled) { Set-TriageStatus $Ui $job.Progress.Message }
@@ -89,19 +133,12 @@ function Update-TriageWorker {
         } else {
             $items = @($job.Pipe.EndInvoke($job.Async))
             if ($job.Pipe.HadErrors) { throw $job.Pipe.Streams.Error[0] }
-            if ($items.Count -ne 1) { throw "Unexpected collector response count: $($items.Count)." }
-            if ($job.Task -eq 'Report') {
-                $Ui.ReportPath = [string]$items[0]
-                Set-TriageReportState $Ui
-                Set-TriageStatus $Ui "Saved $($Ui.ReportPath)"
-            } else {
-                Show-TriageResult $Ui $items[0].Run
-                if ($items[0].LogProblem) { Set-TriageStatus $Ui "Script logging unavailable: $($items[0].LogProblem)" -Problem }
-            }
+            Show-TriageReply $Ui $job.Task $items
         }
     } catch { Write-TriageUiError $Ui $_ }
     finally {
         $job.Pipe.Dispose()
+        $job.Space.Dispose()
         $Ui.Worker = $null
         Set-TriageBusy $Ui $false
         if ($Ui.ClosePending) { $Ui.Window.Close() }
@@ -145,6 +182,8 @@ function Invoke-TriageUiAction {
             }
             Guide { $Ui.Results.SelectedItem = $Ui.GuideTab }
             Settings { Set-TriageEditing $Ui $true }
+            Runtime { Show-TriageExecution $Ui }
+            RefreshRuntime { $Ui.RuntimeInfo.Text = Get-TriageExecutionInfo }
             Stop { Stop-TriageWorker $Ui }
             Redetect { Set-TriageEditor $Ui (Get-TriageDefaults) }
             CancelSettings { Set-TriageEditing $Ui $false }
@@ -214,6 +253,9 @@ function New-TriageWindow {
     }
     $area = [Windows.SystemParameters]::WorkArea
     if ($area.Width -lt $ui.Window.Width -or $area.Height -lt $ui.Window.Height) { $ui.Window.WindowState = 'Maximized' }
+    $ui.RuntimeTab.Add_GotFocus({
+        if (!$script:TriageUI.RuntimeInfo.Text) { $script:TriageUI.RuntimeInfo.Text = Get-TriageExecutionInfo }
+    })
     $ui.EditLogLevel.ItemsSource = @('Off','Normal','Verbose','Debug')
     $ui.EditSiteZone.ItemsSource = @([TimeZoneInfo]::GetSystemTimeZones() | ForEach-Object Id)
     $ui.EditSqlZone.ItemsSource = $ui.EditSiteZone.ItemsSource
@@ -231,7 +273,7 @@ function New-TriageWindow {
         CompareButton='Compare'; GenerateButton='Generate'; OutputButton='Output'; LogButton='Logs'
         OpenHtmlButton='OpenReport'; SettingsButton='Settings'; GuideButton='Guide'; StopButton='Stop'
     }
-    foreach ($button in 'CancelSettings','SaveSettings','Redetect','Rolling','SqlPreset','SetupPreset','SpanPreset',
+    foreach ($button in 'CancelSettings','SaveSettings','Redetect','RefreshRuntime','Rolling','SqlPreset','SetupPreset','SpanPreset',
         'PickSiteLogs','PickSetupLogs','PickSqlLogs','PickClientLogs','PickClientSetup','PickTaskLogs','PickEventFiles') {
         $bindings[$button] = $button
     }

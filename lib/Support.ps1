@@ -1,6 +1,6 @@
 ﻿# Shared, non-interactive helpers. No dependency on the ConfigMgr console, SMO or SQLPS.
 $script:TriageHome = Split-Path -Parent $PSScriptRoot
-$script:TriageVersion = '1.0.0'
+$script:TriageVersion = '1.0.1'
 
 function Get-TriageTime {
     param([datetime]$Date = [datetime]::UtcNow)
@@ -136,6 +136,7 @@ function Get-TriageDefaults {
         EventLimit = 500
         MatchLimit = 120
         LogLevel = 'Normal'
+        RunInWindow = $false
         ReadEvents = $true
         ReadSqlLog = $true
         TestLogin = $true
@@ -183,7 +184,7 @@ function Assert-TriageSettings {
         $Config.$name = [int]$Config.$name
     }
     if ($Config.LogLevel -cnotin 'Off','Normal','Verbose','Debug') { throw 'Choose Off, Normal, Verbose or Debug for logging.' }
-    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet') {
+    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','RunInWindow') {
         if ($Config.$name -isnot [bool]) { throw "Check the value for $name." }
     }
     foreach ($name in 'SiteZone','SqlZone') { $null = [TimeZoneInfo]::FindSystemTimeZoneById($Config.$name) }

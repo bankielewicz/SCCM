@@ -25,6 +25,10 @@ try {
     }
 } catch {
     if ($MyInvocation.InvocationName -eq '.') { throw }
-    $null = [Windows.MessageBox]::Show($_.Exception.Message,'SCCM SQL Triage • startup','OK','Error')
+    $description = $_.Exception.Message
+    if ($description -match 'AuthorizationManager|digitally signed|running scripts is disabled|cannot be loaded because') {
+        $description += [Environment]::NewLine + 'PowerShell could not authorize the complete installation. Ask your Windows administrator to review publisher trust, policy and the deployment source for all scripts.'
+    }
+    $null = [Windows.MessageBox]::Show($description,'SCCM SQL Triage • startup','OK','Error')
     exit 1
 }

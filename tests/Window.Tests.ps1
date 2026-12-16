@@ -2,12 +2,7 @@
 Describe 'SCCM desktop workflow' -Skip:($env:OS -ne 'Windows_NT' -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     BeforeAll {
         $project = Split-Path -Parent $PSScriptRoot
-        $folder = Join-Path $TestDrive 'gui'
-        [void][IO.Directory]::CreateDirectory($folder)
-        foreach ($name in 'Start-SccmSqlTriage.ps1','assets','lib') {
-            Copy-Item -LiteralPath (Join-Path $project $name) -Destination $folder -Recurse
-        }
-        . (Join-Path $folder 'Start-SccmSqlTriage.ps1')
+        . (Join-Path $project 'Start-SccmSqlTriage.ps1')
         function Invoke-TestButton {
             param($Button)
             $Button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent,$Button))
@@ -21,6 +16,11 @@ Describe 'SCCM desktop workflow' -Skip:($env:OS -ne 'Windows_NT' -or [Threading.
         }
     }
     BeforeEach {
+        $script:TriageHome = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void][IO.Directory]::CreateDirectory($script:TriageHome)
+        foreach ($name in 'Start-SccmSqlTriage.ps1','assets','lib') {
+            Copy-Item -LiteralPath (Join-Path $project $name) -Destination $script:TriageHome -Recurse
+        }
         Mock Get-TriageRegistryValue { '' }
         $script:Ui = New-TriageWindow
     }
@@ -69,6 +69,53 @@ Describe 'SCCM desktop workflow' -Skip:($env:OS -ne 'Windows_NT' -or [Threading.
             $row.ActualWidth | Should -BeLessOrEqual $ui.ChecksList.ActualWidth
         }
     }
+    It 'identifies nested authorization failures, shows the failed phase and never retries automatically' {
+        $ui = $script:Ui
+        $ui.Config.LogLevel = 'Normal'
+        $failure = [Management.Automation.PSSecurityException]::new('AuthorizationManager check failed.')
+        $outer = [InvalidOperationException]::new('Exception calling EndInvoke',$failure)
+        $record = [Management.Automation.ErrorRecord]::new($outer,'WorkerFailed','SecurityError',$null)
+        $ui.Worker = [pscustomobject]@{ Task = 'Example'; Pipe = $null; Progress = @{ Message = 'Authorizing the background libraries' } }
+        try { Write-TriageUiError $ui $record } finally { $ui.Worker = $null }
+        $ui.SettingsTabs.SelectedItem | Should -Be $ui.RuntimeTab
+        $ui.Preferences.Visibility.ToString() | Should -Be 'Visible'
+        $ui.RuntimeProblem.Text | Should -Match 'AuthorizationManager'
+        $ui.RuntimeProblem.Text | Should -Match 'background libraries'
+        $ui.RuntimeInfo.Text | Should -Match 'Effective policy'
+        [IO.File]::ReadAllText($ui.UiLog) | Should -Match 'AuthorizationManager'
+        $ui.Config.RunInWindow | Should -BeFalse
+        $ui.Run | Should -BeNullOrEmpty
+    }
+    It 'keeps a real asynchronous authorization exception out of the SQL diagnosis' {
+        $ui = $script:Ui
+        # Isolated fixture only. Reproduce a terminating security exception inside the worker.
+        $fixture = Join-Path $script:TriageHome 'lib\Load.ps1'
+        [IO.File]::WriteAllText($fixture,"throw [System.Management.Automation.PSSecurityException]::new('AuthorizationManager check failed.')")
+        Invoke-TestButton $ui.ScreenshotButton
+        Wait-TestWindow $ui
+        $ui.Run | Should -BeNullOrEmpty
+        $ui.Worker | Should -BeNullOrEmpty
+        $ui.RuntimeProblem.Text | Should -Match 'Authorizing the background libraries'
+        $ui.Status.Text | Should -Match 'PowerShell authorization failed'
+        $ui.MenuBar.IsEnabled | Should -BeFalse
+        Invoke-TestButton $ui.CancelSettings
+        $ui.MenuBar.IsEnabled | Should -BeTrue
+    }
+    It 'executes an approved in-window example and report without starting a background host' {
+        $ui = $script:Ui
+        Invoke-TriageUiAction $ui Runtime
+        $ui.EditRunInWindow.IsChecked = $true
+        Invoke-TestButton $ui.SaveSettings
+        $ui.Config.RunInWindow | Should -BeTrue
+        Invoke-TestButton $ui.ScreenshotButton
+        $ui.Worker | Should -BeNullOrEmpty
+        $ui.Run.Mode | Should -Be 'Example'
+        Invoke-TestButton $ui.GenerateButton
+        [IO.File]::Exists($ui.ReportPath) | Should -BeTrue
+        $ui.RunButton.IsEnabled | Should -BeTrue
+        $ui.MenuBar.IsEnabled | Should -BeTrue
+    }
+
     It 'recovers from cancellation without replacing a previous result' {
         $ui = $script:Ui
         Invoke-TestButton $ui.ScreenshotButton
