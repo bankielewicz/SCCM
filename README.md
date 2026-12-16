@@ -1,34 +1,58 @@
 # SCCM SQL Triage
 
-Investigate Configuration Manager failures from one read-only PowerShell window. Trace a site database retry through DNS, TCP, Windows authentication, SQL access and the logs that can explain it.
+Investigate Configuration Manager failures in one read-only PowerShell window. Compare active and passive site servers, follow SQL retries, or trace content to a distribution point.
 
-![Blender preview of the SCCM investigation window showing a SQL retry example](design/investigation.png)
+[**Download the single script**](https://github.com/bankielewicz/SCCM/raw/refs/heads/main/Start-SccmSqlTriage.ps1) · [Full ZIP](https://github.com/bankielewicz/SCCM/archive/refs/heads/main.zip) · [Operator guide](docs/operator-guide.md)
 
-## Try it
+![Blender preview of the SCCM investigation window with a synthetic SQL retry case](design/investigation.png)
 
-[Download the single-file GUI](https://github.com/bankielewicz/SCCM/raw/refs/heads/main/Start-SccmSqlTriage.ps1) or [get the full ZIP](https://github.com/bankielewicz/SCCM/archive/refs/heads/main.zip) for the endpoint helper. Open PowerShell in a writable folder containing your approved copy.
+## Start here
+
+Save your approved copy in a writable Windows folder. Open Windows PowerShell 5.1 or PowerShell 7 there and run it without arguments.
 
 ```powershell
 .\Start-SccmSqlTriage.ps1
 ```
 
-Windows PowerShell 5.1 or PowerShell 7 on a Windows desktop. New installs use one script and one window. No launch arguments.
-
-1. Open **SQL retry example** for an offline tour, or review detected values in **Settings**.
-2. Choose an investigation area, then **Run live checks** or **Review files**.
-3. Select **Report → Generate HTML report** for a searchable timeline, next steps and five whys.
+1. Try **SQL retry example** offline, or confirm detected values in **Settings**.
+2. Choose an area and select **Run live checks** or **Review files**.
+3. Open **Report** for a searchable HTML timeline, next steps, five whys or an optional AI support ZIP you review locally.
 
 <details>
-<summary>Preview settings, PowerShell diagnostics and root cause analysis</summary>
+<summary>Site HA, SQL identities, Extended Events and clocks</summary>
 
-![Blender preview of editable site and SQL settings with synthetic values](design/settings.png)
+![Passive site server installation settings](design/site-ha.png)
 
-![Blender preview of the PowerShell tab with Run in this window selected](design/powershell.png)
+![User and service-context checks](design/identity.png)
 
-![Blender preview showing the five whys with open questions and verification steps](design/five-whys.png)
+![Extended Events capture preview and live reader](design/extended-events.png)
+
+![SQL login capture and driver comparison](design/sql-trace.png)
+
+![Comparing current UTC clock readings](design/clocks.png)
 
 </details>
 
-Keep `logs\`, `output\` and `reports\` private. They sit beside the launcher.
+<details>
+<summary>VMware and AI support</summary>
 
-[PowerShell startup help](docs/operator-guide.md#powershell-authorization-or-endinvoke-errors) · [Operator guide](docs/operator-guide.md) · [Compare endpoint and user results](docs/operator-guide.md#compare-identities) · [Testing and Blender previews](docs/development.md)
+![Optional VMware checks with PowerCLI guidance](design/vmware.png)
+
+![Reviewing the prompt and two masked support files](design/support.png)
+
+</details>
+
+<details>
+<summary>Settings, PowerShell and five whys</summary>
+
+![Editable site and SQL settings](design/settings.png)
+
+![PowerShell diagnostics and foreground mode](design/powershell.png)
+
+![Five whys with open questions](design/five-whys.png)
+
+</details>
+
+Keep `logs\`, `output\` and `reports\` private. All three sit beside the launcher.
+
+[HA checklist](docs/operator-guide.md#passive-site-server) · [Extended Events](docs/operator-guide.md#extended-events) · [Service helper](Invoke-SccmEndpointCheck.ps1) · [Compare identities](docs/operator-guide.md#compare-identities) · [Startup help](docs/operator-guide.md#powershell-authorization-or-endinvoke-errors) · [Testing and Blender](docs/development.md)

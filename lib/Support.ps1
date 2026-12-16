@@ -1,6 +1,6 @@
 ﻿# Shared, non-interactive helpers. No dependency on the ConfigMgr console, SMO or SQLPS.
 $script:TriageHome = Split-Path -Parent $PSScriptRoot
-$script:TriageVersion = '1.0.2'
+$script:TriageVersion = '1.1.0'
 
 function Get-TriageAsset {
     param([string]$Name)
@@ -46,7 +46,7 @@ function Get-TriagePaths {
     $output = [IO.Path]::Combine($root,'output')
     $reports = [IO.Path]::Combine($root,'reports')
     $logs = [IO.Path]::Combine($root,'logs')
-    if ($Id -and $Id -cnotmatch '\A\d{8}-\d{6}Z-(?:Live|Files|Screenshots|Example|Endpoint|Comparison)-[a-f0-9]{8}\z') {
+    if ($Id -and $Id -cnotmatch '\A\d{8}-\d{6}Z-(?:Live|Files|Screenshots|Example|Endpoint|Comparison|Pair|Capture)-[a-f0-9]{8}\z') {
         throw 'Invalid run ID. Only local run identifiers can be used as filenames.'
     }
     $directory = [IO.Path]::Combine($output,$Id)
@@ -117,6 +117,16 @@ function Get-TriageDefaults {
             }
         }
     }
+    $siteBuild = Get-TriageSiteBuild
+    $dpServer = $dpLogs = ''
+    $dpRoot = Get-TriageRegistryValue "$sms\DP" 'InstallDir'
+    if ($dpRoot) {
+        $dpServer = [Environment]::MachineName
+        foreach ($relative in 'SMS\Logs','Logs') {
+            $candidate = [IO.Path]::Combine($dpRoot,$relative)
+            if ([IO.Directory]::Exists($candidate)) { $dpLogs = $candidate; break }
+        }
+    }
     [pscustomobject][ordered]@{
         Focus = 'Site and SQL'
         SiteServer = [Environment]::MachineName
@@ -126,6 +136,31 @@ function Get-TriageDefaults {
         Port = $port
         Database = $db
         SqlNode = ''
+        SiteRole = 'Unconfirmed'
+        InstallState = 'Unknown'
+        NodeState = 'Not checked'
+        CheckClocks = $true
+        ClockTolerance = 5
+        PeerSite = ''
+        ConfigMgrRelease = Get-TriageRelease $siteBuild
+        ContentShare = ''
+        TraceScope = 'Unspecified'
+        TraceMarker = ''
+        XeSeconds = 120
+        XeAllHosts = $false
+        RightsReview = 'Unverified'
+        TestOdbc = $false
+        CsvFolder = ''
+        DpServer = $dpServer
+        DpLogs = $dpLogs
+        ContentId = ''
+        VmwareEnabled = $false
+        VCenter = ''
+        VCenterPort = 443
+        SiteVm = ''
+        PeerVm = ''
+        SqlVm = ''
+        HostEvents = $true
         SiteLogs = $logs
         SetupLogs = [IO.Path]::GetPathRoot([Environment]::SystemDirectory)
         ClientLogs = [IO.Path]::Combine($env:WINDIR,'CCM','Logs')
@@ -161,7 +196,7 @@ function Test-TriageLocalHost {
 function Assert-TriageSettings {
     param($Config)
     if ($Config.Focus -notin (@((Get-TriagePlaybooks).Name) + 'All areas')) { throw 'Choose a listed investigation area.' }
-    foreach ($name in 'SiteServer','SqlHost','SqlNode') {
+    foreach ($name in 'SiteServer','SqlHost','SqlNode','PeerSite','DpServer','VCenter') {
         $value = [string]$Config.$name
         if ((!$value -and $name -eq 'SiteServer') -or ($value -and (
             $value.Length -gt 253 -or $value -notmatch '^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$'))) {
@@ -173,7 +208,8 @@ function Assert-TriageSettings {
     if ($Config.Database -and $Config.Database -notmatch '^[\p{L}\p{N}_][\p{L}\p{N}_. $-]{0,127}$') { throw 'Enter just the database name, such as CM_P01.' }
     if ($Config.Port -and ($Config.Port -notmatch '^\d{1,5}$' -or [int]$Config.Port -lt 1 -or [int]$Config.Port -gt 65535)) { throw 'The SQL TCP port must be 1 to 65535.' }
     if ($Config.SqlHost -and !$Config.Port -and !$Config.SqlInstance) { throw 'Specify the static SQL port or a named instance.' }
-    foreach ($field in 'SiteLogs','SetupLogs','ClientLogs','ClientSetup','TaskLogs','SqlLogs','EventFiles') {
+    Assert-TriageTopology $Config
+    foreach ($field in 'SiteLogs','SetupLogs','ClientLogs','ClientSetup','TaskLogs','SqlLogs','EventFiles','CsvFolder','DpLogs','ContentShare') {
         $path = [string]$Config.$field
         if (!$path) { continue }
         if ($path -notmatch '^(?:[A-Za-z]:\\|\\\\[A-Za-z0-9._-]+\\[^\\]+)' -or $path -match '[<>|"?*\x00-\x1f]|^\\\\\.\\') {
@@ -183,7 +219,7 @@ function Assert-TriageSettings {
     }
     foreach ($number in @(
         @('Hours',1,720), @('Minutes',1,1440), @('Timeout',2,60), @('TailMB',1,64),
-        @('Archives',0,6), @('EventLimit',10,5000), @('MatchLimit',10,500)
+        @('XeSeconds',30,300), @('ClockTolerance',1,300), @('VCenterPort',1,65535), @('Archives',0,6), @('EventLimit',10,5000), @('MatchLimit',10,500)
     )) {
         $name = $number[0]
         if ([string]$Config.$name -notmatch '^\d{1,5}$' -or [int]$Config.$name -lt $number[1] -or [int]$Config.$name -gt $number[2]) {
@@ -192,7 +228,7 @@ function Assert-TriageSettings {
         $Config.$name = [int]$Config.$name
     }
     if ($Config.LogLevel -cnotin 'Off','Normal','Verbose','Debug') { throw 'Choose Off, Normal, Verbose or Debug for logging.' }
-    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','RunInWindow') {
+    foreach ($name in 'ReadEvents','ReadSqlLog','TestLogin','MultiSubnet','TestOdbc','VmwareEnabled','HostEvents','RunInWindow','CheckClocks','XeAllHosts') {
         if ($Config.$name -isnot [bool]) { throw "Check the value for $name." }
     }
     foreach ($name in 'SiteZone','SqlZone') { $null = [TimeZoneInfo]::FindSystemTimeZoneById($Config.$name) }

@@ -28,6 +28,9 @@
                                 <MenuItem Header="_Open saved run…" Tag="OpenRun"/>
                                 <MenuItem Header="_Compare endpoint result…" Tag="Compare"/>
                                 <Separator/>
+                                <MenuItem Header="Compare _HA nodes…" Tag="Pair"/>
+                                <MenuItem Header="SQL _Extended Events…" Tag="ShowXe"/>
+                                <MenuItem Header="Copy SQL capture _marker" Tag="CopyTag"/>
                                 <MenuItem Header="Export endpoint settings" Tag="ExportTarget"/>
                                 <MenuItem Header="PowerShell _diagnostics" Tag="Runtime"/>
                                 <MenuItem Header="E_xit" Tag="Exit"/>
@@ -38,6 +41,7 @@
                         <Button.ContextMenu>
                             <ContextMenu Placement="Bottom" FontSize="14">
                                 <MenuItem Header="_Generate HTML report" Tag="Generate"/>
+                                <MenuItem Header="Prepare _AI support package…" Tag="PrepareSupport"/>
                                 <MenuItem Header="_Open generated report" Tag="OpenReport"/>
                                 <Separator/>
                                 <MenuItem Header="Open _reports folder" Tag="Reports"/>
@@ -64,6 +68,7 @@
                         <TextBlock Text="EVIDENCE" Style="{DynamicResource Eyebrow}" Margin="10,0,0,8"/>
                         <Button x:Name="ScreenshotButton" Style="{DynamicResource LinkButton}" Content="SQL retry example" ToolTip="Open an offline reference case. No network probes."/>
                         <Button x:Name="LoadButton" Style="{DynamicResource LinkButton}" Content="Open saved run…"/>
+                        <Button x:Name="PairButton" Style="{DynamicResource LinkButton}" Content="Compare HA nodes…" ToolTip="Open a live local HA run and choose the peer evidence.json." Visibility="Collapsed"/>
                         <Button x:Name="CompareButton" Style="{DynamicResource LinkButton}" Content="Compare endpoint…" ToolTip="Open a live user run, then select the service-context evidence.json."/>
                         <Border Background="#F2F7F8" Padding="12" Margin="7,21,7,0" CornerRadius="7">
                             <StackPanel>
@@ -87,7 +92,7 @@
                     </StackPanel>
                     <StackPanel x:Name="ActionBar" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="RunButton" Style="{DynamicResource Primary}" Content="Run live checks" ToolTip="Use current Settings and this Windows identity."/>
-                        <Button x:Name="FileButton" Content="Review files" Margin="9,0" ToolTip="Read the configured log and EVTX folders without live queries."/>
+                        <Button x:Name="FileButton" Content="Review files" Margin="9,0" ToolTip="Read the configured logs, CSV and EVTX exports without live queries."/>
                         <Button x:Name="GenerateButton" Content="Generate HTML" ToolTip="Save an offline HTML report for the displayed investigation."/>
                     </StackPanel>
                 </Grid>
@@ -111,7 +116,15 @@
                 <Border Grid.Row="3" Style="{DynamicResource Panel}" Padding="0,0,0,5">
                     <TabControl x:Name="Results">
                         <TabItem x:Name="ChecksTab" Header="Checks">
+                            <DockPanel>
+                                <DockPanel DockPanel.Dock="Top" x:Name="CheckTools" Margin="14,8,14,8" Visibility="Collapsed">
+                                    <CheckBox x:Name="AttentionOnly" DockPanel.Dock="Right" Content="Needs attention" VerticalAlignment="Center" Margin="15,0,0,0"/>
+                                    <TextBlock x:Name="CheckCount" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#526C7D"/>
+                                    <TextBlock Text="Filter" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBox x:Name="CheckFilter" ToolTip="Search by test, status, detail or next action" AutomationProperties.Name="Filter checks" Padding="8,4"/>
+                                </DockPanel>
                             <ListBox x:Name="ChecksList" Style="{DynamicResource Rows}" AutomationProperties.Name="Checks"/>
+                            </DockPanel>
                         </TabItem>
                         <TabItem x:Name="TimelineTab" Header="Timeline">
                             <DockPanel>
@@ -126,10 +139,118 @@
                         </TabItem>
                         <TabItem x:Name="StepsTab" Header="Next steps"><ListBox x:Name="StepsList" Style="{DynamicResource Rows}" AutomationProperties.Name="Next steps"/></TabItem>
                         <TabItem x:Name="WhysTab" Header="5 Whys"><ListBox x:Name="WhysList" Style="{DynamicResource Rows}" AutomationProperties.Name="Root cause analysis"/></TabItem>
+                        <TabItem x:Name="CaptureTab" Header="SQL trace" Visibility="Collapsed">
+                            <ListBox x:Name="CaptureList" Style="{DynamicResource Rows}" AutomationProperties.Name="SQL capture findings"/>
+                        </TabItem>
+                        <TabItem x:Name="IdentityTab" Header="SQL identity" Visibility="Collapsed">
+                            <ListBox x:Name="IdentityList" Style="{DynamicResource Rows}" AutomationProperties.Name="SQL identity and service comparison"/>
+                        </TabItem>
+                        <TabItem x:Name="ClocksTab" Header="Clocks" Visibility="Collapsed">
+                            <ListBox x:Name="ClocksList" Style="{DynamicResource Rows}" AutomationProperties.Name="Clock alignment"/>
+                        </TabItem>
                         <TabItem x:Name="GuideTab" Header="Field guide"><ListBox x:Name="GuideList" Style="{DynamicResource Rows}" AutomationProperties.Name="SCCM field guide"/></TabItem>
                     </TabControl>
                 </Border>
             </Grid>
+        </Grid>
+        <Grid x:Name="XeReview" Grid.Row="1" Visibility="Collapsed" Margin="30,18,30,14" MaxWidth="1140">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,14">
+                <Button x:Name="NewXe" Content="New session name" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                <StackPanel>
+                    <TextBlock Text="SQL Extended Events" Style="{DynamicResource Heading}"/>
+                    <TextBlock Text="The GUI only reads data. The DBA reviews and runs Capture.sql in SSMS on the receiving instance." TextWrapping="Wrap" Style="{DynamicResource Subtle}" Margin="0,4,10,0"/>
+                </StackPanel>
+            </DockPanel>
+            <Border Grid.Row="1" Background="#DFEFEE" CornerRadius="7" Padding="16,12" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock x:Name="XeSummary" Foreground="#0B5C58" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock TextWrapping="Wrap" LineHeight="20" Foreground="#224555" Margin="0,5,0,0" Text="Save both scripts. Keep SSMS connected, run a fresh probe during the capture, then export the final grid with headers as UTF-8 CSV. If interrupted, verify the session and run its matching Cleanup.sql. Review host scope and duration under Settings → SQL trace."/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Row="2" Style="{DynamicResource Panel}" Padding="0,0,0,4">
+                <TabControl x:Name="XeTabs">
+                    <TabItem Header="Capture.sql">
+                        <TextBox x:Name="XeBatch" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderThickness="0" FontFamily="Consolas" FontSize="13" Padding="16,10" VerticalContentAlignment="Top" AutomationProperties.Name="DBA capture batch"/>
+                    </TabItem>
+                    <TabItem Header="Cleanup.sql">
+                        <TextBox x:Name="XeCleanup" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderThickness="0" FontFamily="Consolas" FontSize="13" Padding="16,10" VerticalContentAlignment="Top" AutomationProperties.Name="DBA recovery batch"/>
+                    </TabItem>
+                </TabControl>
+            </Border>
+            <Grid Grid.Row="3" Margin="0,14,0,0">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,10">
+                    <Button x:Name="LiveXe" Content="Read running session" DockPanel.Dock="Right" Margin="12,0,0,0" ToolTip="Read only. Uses this Windows identity and the configured SQL connection."/>
+                    <TextBlock Text="Session to read" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <TextBox x:Name="XeSession" MaxLength="27" AutomationProperties.Name="Running SCCM session name" FontFamily="Consolas"/>
+                </DockPanel>
+                <DockPanel Grid.Row="1">
+                    <Button x:Name="CloseXe" Content="Back to checks" DockPanel.Dock="Left"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="SaveXe" Content="Save DBA scripts" Margin="8,0"/>
+                        <Button x:Name="FileXe" Content="Open capture CSV…" Style="{DynamicResource Primary}"/>
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+        </Grid>
+        <Grid x:Name="Sharing" Grid.Row="1" Visibility="Collapsed" Margin="30,18,30,14" MaxWidth="1140">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <StackPanel Margin="0,0,0,14">
+                <TextBlock Text="Review the AI support package" Style="{DynamicResource Heading}"/>
+                <TextBlock Text="Three local files • No upload • No raw logs, settings, hostnames or account names" Style="{DynamicResource Subtle}" Margin="0,4,0,0"/>
+            </StackPanel>
+            <Border Grid.Row="1" Style="{DynamicResource Panel}" Padding="0,0,0,5">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <TabControl x:Name="SupportTabs">
+                        <TabItem Header="PROMPT.md">
+                            <TextBox x:Name="SupportPrompt" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" BorderThickness="0"
+                                     VerticalContentAlignment="Top" FontSize="14" FontFamily="Segoe UI" Padding="20,14" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="PROMPT.md"/>
+                        </TabItem>
+                        <TabItem Header="support-evidence.json">
+                            <TextBox x:Name="SupportEvidence" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" BorderThickness="0"
+                                     VerticalContentAlignment="Top" FontSize="14" FontFamily="Consolas" Padding="20,14" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="support-evidence.json"/>
+                        </TabItem>
+                        <TabItem Header="support-timeline.json">
+                            <TextBox x:Name="SupportTimeline" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" BorderThickness="0"
+                                     VerticalContentAlignment="Top" FontSize="14" FontFamily="Consolas" Padding="20,14" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="support-timeline.json"/>
+                        </TabItem>
+                    </TabControl>
+                    <Border Grid.Row="1" Background="#EAF5F3" CornerRadius="6" Padding="14,11" Margin="18,5,18,10">
+                        <StackPanel>
+                            <TextBlock FontWeight="SemiBold" Foreground="#125F59" Text="Review before sharing"/>
+                            <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Foreground="#234D50" LineHeight="20" Text="Names become temporary tokens. Timing and patterns can still identify an incident. If permitted, paste the prompt into your approved business AI service and attach only the two reviewed JSON files. Verify its advice against the original evidence."/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+            <DockPanel Grid.Row="2" Margin="0,14,0,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="CloseSupport" Content="Back"/>
+                    <Button x:Name="CopyPrompt" Content="Copy prompt" Margin="9,0"/>
+                    <Button x:Name="SaveSupport" Content="Save local ZIP" Style="{DynamicResource Primary}" IsEnabled="False"/>
+                </StackPanel>
+                <CheckBox x:Name="ShareConsent" Content="I reviewed all three files for sensitive data" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Grid>
+        <Grid x:Name="VmLogin" Grid.Row="1" Visibility="Collapsed">
+            <Border MaxWidth="620" VerticalAlignment="Center" Style="{DynamicResource Panel}" Padding="26">
+                <StackPanel>
+                    <TextBlock Text="Optional vCenter sign-in" Style="{DynamicResource Heading}"/>
+                    <TextBlock TextWrapping="Wrap" x:Name="VmDestination" FontWeight="SemiBold" Margin="0,14,0,8"/>
+                    <TextBlock Text="Confirm this is your approved vCenter and use a read-only account. Credentials stay in memory for this run. You can continue without VMware." Style="{DynamicResource Subtle}" TextWrapping="Wrap"/>
+                    <TextBlock Text="vCenter user" Margin="0,16,0,6"/>
+                    <TextBox x:Name="VmUser" AutomationProperties.Name="vCenter user"/>
+                    <TextBlock Text="Password" Margin="0,14,0,6"/>
+                    <PasswordBox x:Name="VmPassword" Padding="9,7" AutomationProperties.Name="vCenter password"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                        <Button x:Name="CancelVm" Content="Cancel"/>
+                        <Button x:Name="SkipVm" Content="Skip VMware" Margin="8,0"/>
+                        <Button x:Name="ConnectVm" Content="Sign in and run" Style="{DynamicResource Primary}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
         </Grid>
         <ContentControl x:Name="Preferences" Grid.Row="1" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         <Border Grid.Row="2" Background="White" BorderThickness="0,1,0,0" BorderBrush="#D5E1E6" Padding="20,0">

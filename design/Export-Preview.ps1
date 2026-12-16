@@ -38,6 +38,19 @@ try {
     $cfg.Port = '1433'
     $cfg.Database = 'CM_LAB'
     $cfg.SiteLogs = $cfg.SqlLogs = $cfg.ClientLogs = $cfg.ClientSetup = $cfg.SetupLogs = $cfg.TaskLogs = ''
+    $cfg.ConfigMgrRelease = ''
+    $cfg.SiteRole = 'Passive candidate'
+    $cfg.PeerSite = 'peer.example'
+    $cfg.InstallState = 'Installation completed / Post Installation not started'
+    $cfg.NodeState = 'Installing'
+    $cfg.TraceScope = 'Login filter returned no rows'
+    $cfg.RightsReview = 'Verified by DBA'
+    $cfg.VCenter = 'vcenter.example'
+    $cfg.SiteVm = 'Site'
+    $cfg.PeerVm = 'Peer'
+    $cfg.SqlVm = 'Database'
+    $cfg.DpServer = 'dp.example'
+    $cfg.DpLogs = $cfg.CsvFolder = $cfg.ContentShare = ''
     $cfg.SiteZone = $cfg.SqlZone = 'UTC'
     $cfg.LogLevel = 'Normal'
     $ui.Config = $cfg
@@ -49,7 +62,7 @@ try {
     $ui.PresetHint.Text = 'Use the event time on the source computer.'
     $context = [pscustomobject]@{
         Run = [pscustomobject]@{
-            Mode = 'Example'; Focus = ''; SiteServer = ''; SiteCode = ''; SqlHost = ''; Port = ''; SqlInstance = ''
+            Schema = 'SccmSqlTriage/1'; Mode = 'Example'; Focus = ''; SiteServer = ''; SiteCode = ''; SqlHost = ''; Port = ''; SqlInstance = ''
             Database = ''; Target = ''; Identity = ''; Computer = ''; SqlNode = ''; FromUtc = ''; ToUtc = ''
             SiteZone = ''; SqlZone = ''; Window = ''; Inputs = @(); Case = $null; Checks = @(); Records = @()
             Id = 'Offline example'; ServiceMatch = $false; Analysis = $null
@@ -63,11 +76,60 @@ try {
     $context.Run.Analysis = Get-TriageAnalysis $context.Run
     Show-TriageResult $ui $context.Run
     Set-TriageStatus $ui 'Example  ·  Offline case  ·  2 coverage gaps. Live checks use current Settings.'
-    Export-TriageFrame $ui.Window 'investigation' 806
+    Export-TriageFrame $ui.Window 'investigation' 886
     $ui.Results.SelectedIndex = 3
     Export-TriageFrame $ui.Window 'five-whys' 966
+    Show-TriageSharing $ui
+    Export-TriageFrame $ui.Window 'support' 854
+    Close-TriageSharing $ui
+    $context.Checks.Clear()
+    foreach ($role in 'Site server','Peer','SQL host','SQL instance') {
+        $offset = switch ($role) { Peer { '0.7 s ± 0.6 s' } 'SQL host' { '0.3 s ± 0.6 s' } 'SQL instance' { '0.1 s ± 0.02 s' } default { 'Local UTC reference' } }
+        $status = if ($role -eq 'Site server') { 'Info' } else { 'Passed' }
+        Add-TriageCheck $context "Time.$role" "Clock / $role" $status $offset 'Illustrative UTC offset from the collector.' Clock
+    }
+    Add-TriageCheck $context TimeSpread 'Clock agreement' Passed 'Measured pairs are within the five-second tolerance.' 'Verify clock history separately for past incidents.' Clock
+    $context.Run.Checks = $context.Checks.ToArray()
+    $context.Run.Focus = 'Site server HA'
+    $context.Run.Case.Title = 'HA clock example'
+    $context.Run.Window = 'Synthetic clock comparison'
+    $context.Run.Analysis.Title = 'Clock agreement across both nodes and SQL'
+    $context.Run.Analysis.Summary = 'The measured offsets are within tolerance. A current measurement cannot establish clock agreement during an earlier incident.'
+    $context.Run.Records = @()
+    Show-TriageResult $ui $context.Run
+    Set-TriageMetrics $ui @('EVIDENCE','CLOCKS','TOLERANCE','AGREEMENT') @('Example','4 readings','5 seconds','Within tolerance')
+    Set-TriageStatus $ui 'Example  ·  Fictional clock readings  ·  No live queries'
+    $ui.Results.SelectedItem = $ui.ClocksTab
+    Export-TriageFrame $ui.Window 'clocks' 894
+    Show-TriageXeView $ui
+    $ui.XeBatch.Text = $ui.XeBatch.Text.Replace($ui.XePlan.Name,'SccmTriage_0123456789abcdef')
+    $ui.XeSession.Text = 'SccmTriage_0123456789abcdef'
+    Export-TriageFrame $ui.Window 'extended-events' 878
+    Close-TriageXeView $ui
+    $identityRun = [pscustomobject]@{
+        Identity = 'Current Windows user'; Computer = 'site.example'; SiteServer = 'site.example'
+        SqlLogin = 'Operator'; MasterLogin = 'Operator'; RespondingInstance = 'sql.example'
+        ServiceAccount = 'LocalSystem'; ExpectedNetwork = 'Site computer identity'; ServiceMatch = $false
+        Checks = @([pscustomobject]@{ Id='ProbeTag' }); ProbeTag = 'SCCM SQL Triage a1b2c3d4'
+    }
+    Set-TriageIdentityRows $ui $identityRun
+    $ui.IdentityTab.Visibility = 'Visible'
+    Set-TriageSummary $ui 'Site server HA' 'Synthetic identity comparison' 'Which account reached the site database?' 'The user login succeeded. A separate service-context result is still needed.' '#D58A14'
+    Set-TriageMetrics $ui @('SITE SERVER','SQL TARGET','DATABASE','PROBE IDENTITY') @('site.example','sql.example','CM_LAB','Operator')
+    $ui.Results.SelectedItem = $ui.IdentityTab
+    Set-TriageStatus $ui 'Example  ·  Fictional identity labels  ·  No live queries'
+    Export-TriageFrame $ui.Window 'identity' 957
+    $ui.Config.Focus = 'Site and SQL'
     Set-TriageEditing $ui $true
     Export-TriageFrame $ui.Window 'settings' 864
+    $ui.EditFocus.SelectedItem = 'Site server HA'
+    $ui.SettingsTabs.SelectedItem = $ui.HaTab
+    Export-TriageFrame $ui.Window 'site-ha' 822
+    $ui.SettingsTabs.SelectedItem = $ui.TraceTab
+    Export-TriageFrame $ui.Window 'sql-trace' 796
+    $ui.PowerCliState.Text = 'Example · VMware.VimAutomation.Core not found.'
+    $ui.SettingsTabs.SelectedItem = $ui.VmTab
+    Export-TriageFrame $ui.Window 'vmware' 874
     $ui.RuntimeInfo.Text = @(
         'Example desktop   |   PowerShell 7   |   ConsoleHost   |   FullLanguage'
         'Effective policy RemoteSigned   |   Group Policy scopes undefined in this example'

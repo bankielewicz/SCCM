@@ -60,7 +60,7 @@ function Test-TriageCatalog {
     $connection = $null
     try {
         try {
-            $connection = New-TriageConnection $cfg $catalog
+            $connection = New-TriageConnection $cfg $catalog $run.ProbeTag
             $timer = [Diagnostics.Stopwatch]::StartNew()
             $connection.Open()
             $elapsed = $timer.ElapsedMilliseconds
@@ -70,22 +70,41 @@ function Test-TriageCatalog {
             return
         }
         try {
+            $timeStart = [datetime]::UtcNow
+            $timeWatch = [Diagnostics.Stopwatch]::StartNew()
             $session = Get-TriageSqlSession $connection $cfg.Timeout
+            $timeWatch.Stop()
             if (!$session -or $session.Catalog -ne $catalog) { throw 'The requested database could not be verified.' }
             $identity = $session.LoginName
             $details = "$identity / $($session.Authentication) / $($session.InstanceName) / $catalog / $($session.Transport) $($session.LocalPort) / $elapsed ms"
             if ($identity -ne $session.EffectiveLogin) { $details += " / effective login $($session.EffectiveLogin)" }
             Add-TriageCheck $Context $Kind $title Passed $details 'Compare the observed login, instance and database with the intended SCCM connection.' SQL
-            if ($Kind -eq 'Database') { $run.SqlLogin = [string]$identity }
+            if ($Kind -eq 'Master') { $run.MasterLogin = [string]$identity }
+            if ($Kind -eq 'Database') {
+                $run.SqlLogin = [string]$identity
+                if ($run.ServiceMatch) {
+                    $roleStatus = 'Unknown'
+                    if ($null -ne $session.CurrentIsAdmin) {
+                        $roleStatus = if ([int]$session.CurrentIsAdmin -eq 1) { 'Passed' } else { 'Warning' }
+                    }
+                    Add-TriageCheck $Context ServerRole 'Current site service role' $roleStatus "SQL reports sysadmin=$($session.CurrentIsAdmin) for this service-context session." 'This applies only to the current SQL login and responding instance. Confirm the HA requirements with the DBA. No permissions were changed.' Identity
+                }
+            }
             if (!$run.RespondingInstance) {
                 $run.RespondingInstance = [string]$session.InstanceName
                 $run.PhysicalNode = [string]$session.PhysicalNode
+                $run.Topology.SqlAddress = [string]$session.LocalAddress
+                $run.Topology.SqlPort = [string]$session.LocalPort
+                $run.Topology.ClientAddress = [string]$session.ClientAddress
+                $run.Topology.Authentication = [string]$session.Authentication
+                Add-TriageCheck $Context SqlRoute 'Route seen by SQL' Info "$($session.ClientAddress) → $($session.LocalAddress) port $($session.LocalPort) / $($session.InstanceName) / $($session.Authentication)" 'Compare the destination with the traced instance and the client address with the source server. An alias or listener can route differently.' SQL
                 $clock = [datetime]::SpecifyKind($session.ClockUtc,'Utc')
-                $delta = [math]::Round(($clock - [datetime]::UtcNow).TotalSeconds,1)
                 $offset = $Context.SqlZone.GetUtcOffset($clock).TotalMinutes
-                $status = 'Info'
-                if ([math]::Abs($delta) -gt 60 -or $offset -ne $session.UtcOffsetMinutes) { $status = 'Warning' }
-                Add-TriageCheck $Context SqlClock 'SQL clock and node' $status "Node $($session.PhysicalNode) / SQL minus collector ≈ $delta s / SQL UTC offset $($session.UtcOffsetMinutes) min / configured $offset min." 'Check SQL time zone and clock alignment. A listener may use a different physical host for Windows events.' Clock
+                $status = if ($offset -ne $session.UtcOffsetMinutes) { 'Warning' } else { 'Info' }
+                Add-TriageCheck $Context SqlClock 'SQL time zone and node' $status "Node $($session.PhysicalNode) / SQL zone offset $($session.UtcOffsetMinutes) min / configured $offset min." 'Verify the ERRORLOG time zone separately from clock skew. A listener may use a different physical host for Windows events.' Clock
+                if ($cfg.CheckClocks -and $Context.Mode -eq 'Live') {
+                    Add-TriageClockSample $Context (New-TriageClockSample 'SQL instance' $session.InstanceName $clock $timeStart $timeWatch.Elapsed.TotalSeconds 0 $cfg.ClockTolerance)
+                }
                 if ($cfg.SqlInstance -and $cfg.SqlInstance -ne $session.NamedInstance) {
                     Add-TriageCheck $Context Instance 'Instance mismatch' Warning "Expected $($cfg.SqlInstance), reached $($session.InstanceName)." 'Explicit port determines the target. Verify the listener and named instance before interpreting results.' Target
                 }
@@ -115,11 +134,60 @@ function Invoke-TriageSql {
         Add-TriageCheck $Context Database 'Site database login' Skipped 'No SQL endpoint or Windows login test disabled.' 'Review the target and login test in Settings.' Target
     } else {
         Write-TriageLog $Context Verbose "Testing $($Context.Run.Target) with integrated authentication. Certificate validation enabled."
+        Add-TriageCheck $Context ProbeTag 'SQL capture marker' Info "Application $($Context.Run.ProbeTag) / source $($Context.Run.Computer) / starting $(Get-TriageTime)" 'Start the approved login capture before running checks. Find this application tag on the receiving instance. It identifies the tool, not a native ConfigMgr retry.' Trace
         # Test independently. Access to master and the site database can differ.
         Test-TriageCatalog $Context Master
         Test-TriageCatalog $Context Database
+        if ($cfg.TestOdbc) { Test-TriageOdbc $Context }
     }
     if ($Context.Mode -eq 'Live' -and !$Context.LogQueried) {
         Add-TriageCheck $Context SqlLog 'SQL ERRORLOG via SQL' Skipped 'No available SQL connection or SQL log read disabled.' 'Use a local copy of ERRORLOG and its archives if the connection cannot open.' Coverage
+    }
+}
+
+function New-TriageOdbcConnection {
+    param($Config,[string]$Tag)
+    $builder = [System.Data.Odbc.OdbcConnectionStringBuilder]::new()
+    $builder.Driver = 'ODBC Driver 18 for SQL Server'
+    $builder['Server'] = Get-TriageTarget $Config
+    $builder['Database'] = $Config.Database
+    $builder['Trusted_Connection'] = 'Yes'
+    $builder['Encrypt'] = 'Yes'
+    $builder['TrustServerCertificate'] = 'No'
+    $builder['APP'] = "$Tag ODBC"
+    $builder['ConnectRetryCount'] = '0'
+    if ($Config.MultiSubnet) { $builder['MultiSubnetFailover'] = 'Yes' }
+    $db = [System.Data.Odbc.OdbcConnection]::new($builder.ConnectionString)
+    $db.ConnectionTimeout = $Config.Timeout
+    return $db
+}
+
+function Test-TriageOdbc {
+    param($Context)
+    $cfg = $Context.Config
+    if (!$cfg.TestLogin -or !$cfg.TestOdbc -or !$cfg.SqlHost -or !$cfg.Database) {
+        Add-TriageCheck $Context OdbcProbe 'ODBC 18 comparison' Skipped 'A site SQL target, database and enabled login test are required.' 'Verify the SQL target in Settings.' Target
+        return
+    }
+    $db = $command = $reader = $null
+    try {
+        $db = New-TriageOdbcConnection $cfg $Context.Run.ProbeTag
+        $db.Open()
+        $command = $db.CreateCommand()
+        $command.CommandTimeout = $cfg.Timeout
+        $command.CommandText = "SELECT ORIGINAL_LOGIN(), DB_NAME(), CONVERT(nvarchar(128),SERVERPROPERTY('ServerName'))"
+        $reader = $command.ExecuteReader()
+        if (!$reader.Read() -or $reader.GetString(1) -ne $cfg.Database) { throw 'Site catalog could not be confirmed with ODBC.' }
+        $status = 'Passed'
+        if (($Context.Run.RespondingInstance -and $Context.Run.RespondingInstance -ne $reader.GetString(2)) -or
+            ($Context.Run.SqlLogin -and $Context.Run.SqlLogin -ne $reader.GetString(0))) { $status = 'Warning' }
+        Add-TriageCheck $Context OdbcProbe 'ODBC 18 comparison' $status "$($reader.GetString(0)) / $($reader.GetString(1)) / $($reader.GetString(2))" 'Compare with the .NET probe. This does not reproduce the application process, its complete configuration or its transaction.' SQL
+    } catch {
+        $failure = Get-TriageSqlError $_.Exception
+        Add-TriageCheck $Context OdbcProbe 'ODBC 18 comparison' Failed $failure.Detail $failure.Next $failure.Category
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        if ($command) { $command.Dispose() }
+        if ($db) { $db.Dispose() }
     }
 }

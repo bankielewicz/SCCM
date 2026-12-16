@@ -42,6 +42,8 @@ function Export-TriageReport {
         Endpoint { 'Endpoint check' }
         Live { 'Live investigation' }
         Comparison { 'Identity comparison' }
+        Pair { 'HA node comparison' }
+        Capture { 'SQL Extended Events' }
     }
     $html = [Text.StringBuilder]::new()
     [void]$html.AppendLine(@"
@@ -77,16 +79,44 @@ function Export-TriageReport {
             'Collection computer' = $Run.Computer; 'Windows identity' = $Run.Identity; 'Site server' = $Run.SiteServer
             'Site code' = $Run.SiteCode; 'Configured SQL path' = $Run.Target; 'Requested database' = $Run.Database
             'SQL instance reached' = $Run.RespondingInstance; 'Physical SQL node' = $Run.PhysicalNode
-            'SQL Windows log host' = $Run.SqlNode; 'Original database login' = $Run.SqlLogin; 'Site service' = $Run.ServiceAccount
+            'SQL Windows log host' = $Run.SqlNode; 'Original master login' = $Run.MasterLogin
+            'Expected network identity' = $Run.ExpectedNetwork; 'Original database login' = $Run.SqlLogin; 'Site service' = $Run.ServiceAccount
             'Site / client time zone' = $Run.SiteZone; 'SQL file time zone' = $Run.SqlZone
         }
         if ($Run.Mode -eq 'Files') {
             $facts = [ordered]@{ 'Time zone for site / client files' = $Run.SiteZone; 'Time zone for SQL files' = $Run.SqlZone }
         }
+        if ($Run.Mode -eq 'Capture') {
+            $facts = [ordered]@{
+                'Reported instance' = $Run.RespondingInstance; 'Selected site host' = $Run.SiteServer
+                'SQL file time zone' = $Run.SqlZone; 'Observed tool events' = [string]$Run.Topology.Trace.Probes
+                'Matching tag' = [string]$Run.Topology.Trace.Selected; 'Site host events' = [string]$Run.Topology.Trace.Site
+            }
+        }
+        if ($Run.Topology) {
+            if ($Run.Focus -in 'Site server HA','All areas') {
+                $facts['Selected role'] = $Run.Topology.SiteRole
+                $facts['Peer'] = $Run.Topology.PeerSite
+                $facts['Installation (reported)'] = $Run.Topology.InstallState
+                $facts['Node status (reported)'] = $Run.Topology.NodeState
+            }
+            if ($Run.Focus -in 'Distribution point','All areas') { $facts['Distribution point'] = $Run.Topology.DpServer }
+            $facts['ConfigMgr release'] = $Run.Topology.Release
+            $facts['ODBC 18 product'] = $Run.Topology.Driver
+            if ($Run.Checks.Id -contains 'ProbeTag') { $facts['SQL capture marker'] = $Run.ProbeTag }
+            if ($Run.Topology.Clocks.Count) { $facts['Clock tolerance (seconds)'] = $Run.Topology.ClockTolerance }
+        }
+        if ($Run.Pair) {
+            $facts['Compared server'] = $Run.Pair.Computer
+            $facts['Compared server SQL target'] = $Run.Pair.Target
+            $facts['Compared server collection time'] = $Run.Pair.CollectedUtc
+        }
         if ($Run.Endpoint) {
             $facts['Compared endpoint'] = $Run.Endpoint.Computer
             $facts['Endpoint account'] = $Run.Endpoint.Identity
             $facts['Endpoint SQL login'] = $Run.Endpoint.SqlLogin
+            $facts['Endpoint master login'] = $Run.Endpoint.MasterLogin
+            $facts['Endpoint capture marker'] = $Run.Endpoint.ProbeTag
             $facts['Endpoint test time'] = $Run.Endpoint.CollectedUtc
         }
         [void]$html.AppendLine('<div class="stats">')
@@ -155,6 +185,11 @@ Recovery evidence and recurrence check —</div>
 <a href="https://learn.microsoft.com/en-us/intune/configmgr/core/plan-design/hierarchy/ports">Static SQL ports</a>
 <a href="https://learn.microsoft.com/en-us/troubleshoot/sql/connect/resolving-connectivity-errors">SQL connectivity</a>
 <a href="https://learn.microsoft.com/en-us/sql/relational-databases/errors-events/mssqlserver-18456-database-engine-error">SQL 18456</a>
+<a href="https://learn.microsoft.com/en-us/sql/relational-databases/extended-events/targets-for-extended-events-in-sql-server">Extended Events targets</a>
+<a href="https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/site-server-high-availability">Site server HA</a>
+<a href="https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/passive-site-server-flowchart">Passive setup steps</a>
+<a href="https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/install/list-of-prerequisite-checks">Driver prerequisites</a>
+<a href="https://developer.broadcom.com/powercli/installation-guide">PowerCLI setup</a>
 <a href="https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-">Win32 error 2</a></div></section></main>
 '@)
     [void]$html.AppendLine(('<footer>Internal diagnostic evidence · Review names, paths and excerpts before sharing.<br>SCCM SQL Triage {0} · {1}</footer>' -f (ConvertTo-TriageHtml $Run.Version),(ConvertTo-TriageHtml $Run.Id)))

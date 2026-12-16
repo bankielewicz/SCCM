@@ -1,10 +1,10 @@
 # SCCM SQL Triage operator guide
 
-[Quick start](../README.md) · [Compare identities](#compare-identities) · [Files and privacy](#files-and-privacy) · [Read a result](#read-a-result)
+[Quick start](../README.md) · [Site HA](#passive-site-server) · [Extended Events](#extended-events) · [VMware](#vmware) · [AI package](#ai-support) · [Compare identities](#compare-identities) · [Files and privacy](#files-and-privacy) · [Read a result](#read-a-result)
 
 ## Start an investigation
 
-Put the approved `Start-SccmSqlTriage.ps1` in a writable, access-controlled Windows folder. It contains the GUI and report templates. For the endpoint helper or optional background mode, extract the whole project to a dedicated local folder. Run the following from a PowerShell prompt there.
+Put the approved `Start-SccmSqlTriage.ps1` in a writable, access-controlled Windows folder. It contains the GUI and report templates. The separate service helper is also a single script. Extract the whole project for the optional background mode. Run the following from a PowerShell prompt there.
 
 ```powershell
 .\Start-SccmSqlTriage.ps1
@@ -14,7 +14,7 @@ Use Windows PowerShell 5.1 or PowerShell 7 with a desktop session. The launcher 
 
 - **SQL retry example** opens a synthetic offline case for practice. A private installation can show a local screenshot case in that position.
 - **Run live checks** uses the selected area, current Windows identity and saved settings. Use the affected site server for site diagnostics or the affected endpoint for client checks.
-- **Review files** reads only configured log folders and exported EVTX files. To work entirely offline, use local folders. A UNC path still requires file access over the network.
+- **Review files** reads configured log folders, CSV exports and exported EVTX files. To work entirely offline, use local folders. A UNC path still requires file access over the network.
 - **Open saved run** loads an `evidence.json` without rerunning collectors. Choose **Report → Generate HTML report**, then **Open report**. The report includes the five whys and a worksheet. Print to PDF to retain notes you enter.
 - **Cancel run** requests a stop and leaves the previous result available. Windows or SQL calls already in progress may need to return first. An interrupted run can leave a partial log. If optional background startup takes longer than eight seconds, check the console for prompts.
 
@@ -49,13 +49,80 @@ If `sitecomp.log` shows `SMS ACCESS`, `GetCurrentSiteInfo` or `GetSCF` retries, 
 | Setup logged old program-group deletion error 2 | [Win32 code 2](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-) means file not found. Check the setup exit status, prerequisite results, rollback and any later successful SQL access before linking these messages. |
 | No matching server entry | Verify retention, Windows permissions, log archive selection, time zones and sample limits. A pre-login failure may leave no rejected login. |
 
+## Passive site server
+
+1. Refresh **Monitoring → Site Server Status** and select **Show Status**. Confirm the roles in **Administration → Sites → Nodes**. Record the installation phase and refreshed status in **Settings → Site HA**. These fields are operator observations. Verify that both nodes reach **OK**. Promotion is a separate manual operation.
+2. Follow [Microsoft's passive setup flow](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/passive-site-server-flowchart). Start with `FailoverMgr.log` on the active server. Review `ConfigMgrSetup.log` on the passive server, then its `SiteComp.log` and `FailoverMgr.log`. If installation completed and post-installation has yet to start, capture both the handoff and the next failing site read. Verify which server wrote each log.
+3. The SQL prerequisite shown to the Setup operator concerns that user. Check the identity performing the later read and the actual receiving instance before changing access. [Microsoft's HA requirements](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/configure/site-server-high-availability) cover separate site server account rights, a common database and domain, a remote content library, role placement and source version. Directory visibility tests the running user only. Verify share and NTFS rights separately.
+4. Select **Site server HA**. Confirm the other host and run live checks **locally on each node**. Transfer one private `evidence.json` through approved channels. Open the other live result and choose **Investigation → Compare HA nodes**. Supply matching site codes or an explicit peer for a new node. The comparison keeps the first timeline and labels peer checks separately.
+
+The tool detects known site builds from the local SMS setup key. Enter the four-digit site release if it is missing or stale. The driver check reads the 64-bit registered **product** version. Consult [ODBC prerequisites](https://learn.microsoft.com/en-us/intune/configmgr/core/servers/deploy/install/list-of-prerequisite-checks) for version floors and specific releases that can block setup. [Site system requirements](https://learn.microsoft.com/en-us/intune/configmgr/core/plan-design/configs/site-and-site-system-prerequisites) describe the transition from Native Client through 2603 to OLE DB from 2609. A warning is a lead to validate against the actual loaded driver.
+
+## Login capture
+
+An empty machine-login filter leaves several possibilities open. Verify the instance behind the listener, static port, aliases, client host, source clock and existing sessions. A connection can fail during driver load, DNS, TCP, TLS or Windows authentication before a login is visible.
+
+1. Have the DBA start a short, approved capture on the receiving instance with [successful logins](https://learn.microsoft.com/en-us/sql/relational-databases/event-classes/audit-login-event-class) and [failed logins](https://learn.microsoft.com/en-us/sql/relational-databases/event-classes/audit-login-failed-event-class). Omit SQL statement text and the login-name predicate. Include client host, app name, login, time, error and state when available.
+2. Run a fresh Windows login test from the site host. Optionally enable **Settings → SQL trace → Compare ODBC Driver 18**. Both clients require encryption and certificate validation. Use **Investigation → Copy SQL capture marker**. Confirm that the DBA sees this application name, including the ODBC suffix when used. A tagged control represents the diagnostic application only.
+3. Inspect native site attempts separately. Verify login, source address, database and server-side reason. A login failure needs the native error state. A successful login can still precede a failed database read.
+4. Save an optional UTF-8 comma-separated export named `SqlLogins.csv`. Set **Settings → SQL trace → CSV exports folder**, paste the marker, set the correct window, then **Review files**. Use the SQL clock for offset-free dates. Prefer ISO 8601 with a numeric offset or Z. Numeric event classes 14 and 20 and their event names are accepted. Normalized Extended Events columns include `timestamp_utc,event_name,client_hostname,server_principal_name,client_app_name,error_number,error_state`.
+
+```csv
+StartTime,EventClass,HostName,LoginName,ApplicationName,Error,State
+2025-01-02T12:00:00Z,Audit Login,site.example,,SCCM SQL Triage a1b2c3d4,,
+```
+
+Both CSV readers use the configured file size, event count and retained match limits. Export a focused interval. Host and application labels come from the client. Validate them against independent evidence.
+
+## Extended Events
+
+**Investigation → SQL Extended Events** prepares a dedicated, server-scoped SQL Server capture. The GUI never creates or changes an event session. A DBA runs the reviewed batch separately. Do not grant the diagnostic account administrative rights for this workflow.
+
+1. Set **Site server HA** or **Site and SQL**, then verify the SQL host, port and affected site host. Under **Settings → SQL trace**, select 30–300 seconds, initially 120. By default the capture filters client hostnames to the site and, for HA, its configured peer. Client names can be missing or differ. **Include all client hosts** broadens the scope and exposes unrelated login metadata in the private export. Use only for an approved, short interval.
+2. Select **Save DBA scripts**. Review `Capture.sql` and `Cleanup.sql` in the same `output\SccmTriage_…` folder. The DBA should confirm the intended receiving instance and the cost on a busy server. The capture uses a unique name, no login predicate, successful logins and selected authentication and catalog errors. It requests no statement text. Sensitive error messages can be present in SQL memory. The result grid omits them.
+3. In SSMS run **all** of `Capture.sql` in one connection on the correct instance. After the start message, choose **Back to checks**, run a fresh probe and observe a native retry. Leave enough time for event dispatch. Use the [SQL identity tab](#compare-identities) to distinguish a user probe from a service test.
+4. **Read running session** reads only the named live ring buffer using the current Windows account. The one-hour viewer window includes the current short capture. The marker from the previous live check is used when no earlier marker is specified. Its own viewer login is excluded. If you lack [session visibility](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-xe-session-targets-transact-sql), use the DBA export.
+5. At completion the batch takes a snapshot, drops its session and returns a metadata grid. Save the grid with **column headers** as UTF-8 CSV. Use **Open capture CSV** for standalone review or name it `SqlLogins.csv` and use **Review files** alongside site and SQL logs for correlation. Include the capture time in **Time and limits**. Inspect **SQL trace**, **Timeline** and the HTML report. Do not open untrusted CSV in a spreadsheet.
+6. **If interrupted**, the session may remain running. Have the DBA verify the exact session on the same instance and run the paired `Cleanup.sql`. Every **New session name** generates a distinct pair. On SQL Server 2025 and later the batch also sets [MAX_DURATION](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-event-session-transact-sql) as a backstop. Expiry stops collection and does not drop the definition.
+
+A [ring buffer](https://learn.microsoft.com/en-us/sql/relational-databases/extended-events/targets-for-extended-events-in-sql-server) is volatile. The cap is 1,024 KB and 1,000 events. Check the summary row, truncation and sampling warnings. The final seconds can still be waiting for dispatch. No event can establish a failure before the server received it. A connection using an existing session may produce no new login. Verify the SQL error log for the exact reason.
+
+## Clock agreement
+
+**Settings → Time and limits** enables UTC comparisons with an editable five-second default. A live run uses the collector as reference, [Windows UTC](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/wmitimepprov/win32-utctime) over existing CIM access on selected remote hosts and [the SQL instance clock](https://learn.microsoft.com/en-us/sql/t-sql/functions/sysutcdatetime-transact-sql) during a successful login. Set the physical SQL node separately for Windows checks. HA includes the peer. The DP profile can include the selected DP.
+
+**Clocks** shows offsets and uncertainty from the round trip and whole-second Windows readings. A positive offset means ahead. The tool compares measured pairs, marks slow or missing samples inconclusive and flags log time-zone differences separately. The tolerance helps order events. It is unrelated to authentication policy. Confirm historical time-service events for an older incident. The tool never sets a clock.
+
+## Distribution points
+
+Choose **Distribution point** and enter one Windows host, its log folder and an optional package ID. Check disk and IIS service results. Filter the timeline for `selected content` and compare package version and job ID across site and DP logs. A successful transfer still needs a healthy validation result and client download. This profile never invokes SQL or vCenter.
+
+## VMware
+
+Live vCenter review is optional and off by default. Use PowerShell 7.4+ and **Settings → VMware** for module detection. Review the [Broadcom installation guide](https://developer.broadcom.com/powercli/installation-guide) with your VMware administrator first, especially with older VMware.PowerCLI installations. The suggested command for a new, approved installation is `Install-Module -Name VCF.PowerCLI -Scope CurrentUser -Repository PSGallery`. No install or trust setting changes run automatically.
+
+Enter one trusted vCenter and exact inventory names. Empty site and peer names use short hostnames. Map SQL explicitly to a VM. DPs are excluded. Choose a window of at most 24 hours and a read-only account at the visible sign-in step or select **Skip VMware**. The tool uses a separate HTTPS connection, checks current placement and guest state, reads selected [events](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/get-vievent) and requests disconnection. Current host placement can differ from historical placement. Verify VM, storage, migration and network events with guest evidence. No remediation runs.
+
+For offline use, supply `VmEvents.csv` in the same CSV folder. Include an explicit time-zone offset or Z, exact VM name and event type. The collector classifies messages and omits their free text. An offline run uses no PowerCLI.
+
+```csv
+CreatedTime,VM,EventType,Severity
+2025-01-02T12:00:00Z,site,VmMigratedEvent,Info
+```
+
+## AI support
+
+Choose **Report → Prepare AI support package** and read each tab. The package contains a fixed prompt, a structured evidence summary and up to 400 relative timeline entries. Only predefined labels, selected diagnostic codes, counts, relative times and temporary host and account tokens are retained. The mapping stays in memory. Raw messages, paths, credentials, SQL text, screenshots, reports and local settings stay out.
+
+Timing and combinations of events can still be identifying. Only approve the ZIP after review. If your organization permits it, use **Copy prompt** in an approved business AI service such as Microsoft 365 Copilot. Attach only `support-evidence.json` and `support-timeline.json` **from inside the reviewed support ZIP**. The parent run's `evidence.json` contains private details. No data is sent by the tool. Check every recommendation against the original evidence.
+
 ## Compare identities
 
-The GUI tests the Windows identity of the process. It reads the service start account from `Win32_Service` and marks service-context testing as skipped unless it can verify a match **on the local site server**. [LocalSystem](https://learn.microsoft.com/en-us/windows/win32/services/localsystem-account) normally presents the machine account to a remote server. Validate the [ConfigMgr account requirements](https://learn.microsoft.com/en-us/intune/configmgr/core/plan-design/hierarchy/accounts) with the DBA.
+Open **SQL identity** after a live site check. The GUI connects as the Windows process identity. The original SQL login is reported separately for `master` and the site catalog. If the second connection fails, the first result still identifies its caller. It reads the service start account from `Win32_Service` and marks service-context testing as skipped unless it can verify a match **on the local site server**. [LocalSystem](https://learn.microsoft.com/en-us/windows/win32/services/localsystem-account) normally presents the machine account to a remote server. Validate the [ConfigMgr account requirements](https://learn.microsoft.com/en-us/intune/configmgr/core/plan-design/hierarchy/accounts) with the DBA.
 
 1. Run the GUI under an authorized user on the site server. Capture **Run live checks** and keep this result open.
-2. Use a protected copy of the tool on that site server. Only trusted administrators should be able to change the code, target file or its parent folders. Use your organization's existing approved execution channel under the service identity to run `Invoke-SccmEndpointCheck.ps1` with no arguments. The helper never creates a task, changes identity, prompts for a secret or reads another process's credentials.
-3. By default, the helper detects the local site's SQL target again. If an override is necessary, first save the GUI settings. Use **Investigation → Export endpoint settings**. Review `output\endpoint-target.json` and place the reviewed copy next to the protected helper. It accepts only SQL host, instance, port, database, site code, multi-subnet flag, timeout and logging level. The service context ignores ordinary GUI settings.
+2. Use a protected copy of the [standalone service helper](../Invoke-SccmEndpointCheck.ps1) on that site server. Only trusted administrators should be able to change the code, target file or its parent folders. Use your organization's existing approved execution channel under the service identity to run `Invoke-SccmEndpointCheck.ps1` with no arguments. The helper never creates a task, changes identity, prompts for a secret or reads another process's credentials.
+3. By default, the helper detects the local site's SQL target again. If an override is necessary, first save the GUI settings. Use **Investigation → Export endpoint settings**. Review `output\endpoint-target.json` and place the reviewed copy next to the protected helper. It accepts only SQL host, instance, port, database, site code, multi-subnet flag, timeout, logging level and optional ODBC comparison flag. The service context ignores ordinary GUI settings.
 4. Choose **Compare endpoint** in the user result and select the helper's `output\<run-id>\evidence.json`. Both results must refer to the same site computer and SQL target. Conflicting known service accounts, site codes or responding instances stop comparison. Different collection computers or a separation over 15 minutes trigger a warning.
 5. Check both original SQL logins and the observed server. Treat imported evidence as operator-supplied. The comparison does not cryptographically authenticate files. It saves a separate result and retains the original runs.
 
@@ -67,6 +134,8 @@ The helper returns **0** when the database and site view both succeed, **1** for
 
 | Area | Evidence to follow |
 |---|---|
+| Site server HA | Prerequisites, `FailoverMgr`, `SiteComp`, `ConfigMgrSetup`, `schedule`, `sender`, service identity, drivers, clock alignment and node comparison |
+| Distribution point | DP IIS and Windows services, storage, `distmgr`, `PkgXferMgr`, `smsdpprov`, `SMSdpmon`, `PullDP`, `DataTransferService` and `SMSPXE` |
 | Site and SQL | `sitecomp`, `smsexec`, `smsdbmon`, `SMSProv`, `sitectrl`, setup and SQL logs, site services, DNS, TCP, SQL and Windows events |
 | Setup and servicing | `ConfigMgrSetup`, `ConfigMgrPrereq`, `ConfigMgrSetupWizard` on the system drive, plus `CMUpdate`, `hman` and site initialization |
 | Site roles and replication | `mpcontrol`, `compmon`, `rcmctrl`, `replmgr`, `sender`, `despooler` and site status |
@@ -78,7 +147,7 @@ The helper returns **0** when the database and site view both succeed, **1** for
 
 Consult the [Microsoft log file reference](https://learn.microsoft.com/en-us/intune/configmgr/core/plan-design/hierarchy/log-files) for which computer owns each file. Put copied logs in the corresponding folder in Settings. Active `.log` and previous `.lo_` files are recognized. Select a copied task sequence directory if `smsts.log` is still in WinPE or staging. Other timestamped archives require a working copy under a recognized file name. Preserve the original.
 
-Use `ERRORLOG`, `ERRORLOG.1` and later numbered archives in the SQL folder. For EVTX, use `Application.evtx` and `System.evtx`, optionally prefixed by `Site-`, `SQL-` or `Client-`. The live event reader selects relevant critical, error and warning events, with a limit per channel before provider filtering. A lack of matches does not rule out informational events or earlier entries.
+Use `ERRORLOG`, `ERRORLOG.1` and later numbered archives in the SQL folder. For EVTX, use `Application.evtx` and `System.evtx`, optionally prefixed by `Site-`, `Peer-`, `SQL-`, `DP-` or `Client-`. The live event reader selects relevant critical, error and warning events, with a limit per channel before provider filtering. A lack of matches does not rule out informational events or earlier entries.
 
 ## Read a result
 
@@ -102,8 +171,10 @@ All output is relative to the launcher regardless of the current directory. Use 
 
 | Path | Purpose |
 |---|---|
+| `output\<run-id>\support-*.zip` | Only the three reviewed AI support files, when requested |
 | `output\settings.json` | GUI preferences for this copy |
 | `output\<run-id>\evidence.json` | Reopenable snapshot of checks, selected records and analysis |
+| `output\SccmTriage_…\` | Optional reviewed DBA capture and matching cleanup script |
 | `logs\<run-id>.log` | Script diagnostics, unless logging is off |
 | `logs\ui-*.log` | GUI errors when logging is enabled |
 | `reports\<run-id>.html` | Self-contained report with filters, printable worksheet and references |

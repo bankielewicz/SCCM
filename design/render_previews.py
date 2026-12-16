@@ -196,7 +196,9 @@ def build(name, tint):
 
 
 views = [build("investigation", "96C3C2"), build("settings", "9BB4C8"), build("five-whys", "A5C7CE"),
-         build("powershell", "B5C9D6")]
+         build("powershell", "B5C9D6"), build("site-ha", "96C3C2"), build("sql-trace", "A5C7CE"),
+         build("vmware", "B5C9D6"), build("support", "96C3C2"), build("clocks", "9BB4C8"),
+         build("extended-events", "96C3C2"), build("identity", "A5C7CE")]
 bpy.context.window.scene = views[0]
 bpy.ops.wm.save_as_mainfile(filepath=str(STAGING / "SCCM-previews.blend"), compress=True)
 for scene in views:
