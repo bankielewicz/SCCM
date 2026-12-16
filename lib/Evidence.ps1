@@ -160,7 +160,8 @@ function Read-TriageLog {
             $bucket.Read++
             if ($line.Length -gt 32768) { $bucket.Partial = $true; continue }
             # Parse boundary timestamps too so an empty search outside retention is visible.
-            if ($bucket.First -and $line -notmatch '(?i)error|fail|retry|denied|unavailable|refused|fatal|SQL|TLS|SSL|SSPI|0x[89a-f]|18456|type="[23]"|exit code|mismatch|invalid|timeout|timed out|no (?:matching|valid|content|distribution)|completed configuration|rollback|starting up database|availability group|disk is full|certificate|handshake|target principal|kerberos|successfully read site information|GetCurrentSiteInfo|CreateDirectory|adminconsole patch|failover|connection reset|cannot open database|not accessible|offline|suspect|restoring|untrusted domain|no such host') {
+            $selected = $Context.DistributionScope -and $Context.Config.ContentId -and $line.IndexOf($Context.Config.ContentId,[StringComparison]::OrdinalIgnoreCase) -ge 0
+            if ($bucket.First -and !$selected -and $line -notmatch '(?i)error|fail|retry|denied|unavailable|refused|fatal|SQL|TLS|SSL|SSPI|0x[89a-f]|18456|type="[23]"|exit code|mismatch|invalid|timeout|timed out|no (?:matching|valid|content|distribution)|completed configuration|rollback|starting up database|availability group|disk is full|certificate|handshake|target principal|kerberos|successfully read site information|GetCurrentSiteInfo|CreateDirectory|adminconsole patch|failover|connection reset|cannot open database|not accessible|offline|suspect|restoring|untrusted domain|no such host|successfully|succeeded|0x[0-9a-f]{8}|promot|passive|demot|post[ -]?install|ODBC|Native Client|corrupt|not responding|VMware|IM00[23]') {
                 $lastPlain = $line
                 continue
             }
@@ -173,6 +174,19 @@ function Read-TriageLog {
             $bucket.Last = $row.Utc
             $lastPlain = ''
             if ($row.Utc -lt $Context.Window.Start -or $row.Utc -gt $Context.Window.End) { continue }
+            if ($Context.DistributionScope -and $Context.Config.ContentId -and $Source -match '^DP/|/(?:DistMgr|PkgXferMgr)\.') {
+                # Tag matches without hiding nearby lines lacking the package ID.
+                if ($row.Message.IndexOf($Context.Config.ContentId,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $Context.ContentHits++
+                    $ref = 'sample line ' + $bucket.Read
+                    if ($row.Thread) { $ref += ' / thread ' + $row.Thread }
+                    $ref += ' / selected content'
+                    $signal = Get-TriageSignal $row.Message $Source $row.Flagged
+                    if (!$signal) { $signal = 'Content match' }
+                    Add-TriageRecord $Context $bucket $row.Utc $signal $row.Message $ref
+                    continue
+                }
+            }
             $signal = Get-TriageSignal $row.Message $Source $row.Flagged
             if ($signal) {
                 $ref = 'sample line ' + $bucket.Read
@@ -234,12 +248,18 @@ function Read-TriageFiles {
     $siteFiles = ($profiles.Site -join ' ').Split(' ') | Where-Object { $_ }
     $clientFiles = ($profiles.Client -join ' ').Split(' ') | Where-Object { $_ }
     if ($siteFiles) { Read-TriageFolder $Context $cfg.SiteLogs $siteFiles 'Site' }
-    if ($profiles.Name -contains 'Setup and servicing') {
+    if ($profiles.Name -contains 'Setup and servicing' -or $Context.HaScope) {
         Read-TriageFolder $Context $cfg.SetupLogs @('ConfigMgrSetup','ConfigMgrPrereq','ConfigMgrSetupWizard') 'Setup'
     }
     if ($clientFiles) { Read-TriageFolder $Context $cfg.ClientLogs $clientFiles 'Client' }
     if ($profiles.Name -contains 'Client health and policy') { Read-TriageFolder $Context $cfg.ClientSetup @('ccmsetup') 'Bootstrap' }
     if ($profiles.Name -contains 'OS deployment') { Read-TriageFolder $Context $cfg.TaskLogs @('smsts') 'Task' }
+    if ($Context.DistributionScope) {
+        Read-TriageFolder $Context $cfg.DpLogs @('smsdpprov','SMSdpmon','smsdpusage','PullDP','DataTransferService','SMSPXE') 'DP'
+        if ($cfg.ContentId) {
+            Add-TriageCheck $Context ContentFilter 'Selected content' Info "$($Context.ContentHits) lines mention the selected ID in the DP and distribution logs. Use the timeline filter: selected content." 'Compare the version and job ID in the original source. Neighboring events are retained even if the ID is absent.' Distribution
+        }
+    }
     if ($Context.SqlScope -and ($cfg.SqlLogs -or $Context.Mode -eq 'Files')) {
         Read-TriageFolder $Context $cfg.SqlLogs @('ERRORLOG') 'SQL file' -Sql
     }

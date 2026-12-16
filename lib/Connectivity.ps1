@@ -5,6 +5,7 @@
         if (!$task.Wait($Context.Config.Timeout * 1000)) { throw 'Name resolution timed out.' }
         $addresses = @($task.GetAwaiter().GetResult() | ForEach-Object { $_.IPAddressToString })
         if (!$addresses.Count) { throw 'No address was returned.' }
+        if ($Role -eq 'SQL') { $Context.Run.Topology.SqlAddresses = $addresses }
         Add-TriageCheck $Context "Dns.$Role" "$Role name" Passed "$Computer → $($addresses -join ', ')" 'Compare the resolved addresses with the expected host or listener.' DNS
     } catch {
         Add-TriageCheck $Context "Dns.$Role" "$Role name" Failed "$Computer / $($_.Exception.GetBaseException().Message)" 'Verify the configured FQDN and DNS answer from the same computer as the affected component.' DNS
@@ -38,7 +39,7 @@ function Test-TriageTransport {
 }
 
 function New-TriageConnection {
-    param($Config, [string]$Catalog)
+    param($Config, [string]$Catalog, [string]$ProbeTag = 'SCCM SQL Triage')
     $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
     $builder['Data Source'] = Get-TriageTarget $Config
     $builder['Initial Catalog'] = $Catalog
@@ -49,7 +50,7 @@ function New-TriageConnection {
     $builder['ConnectRetryCount'] = 0
     $builder['Pooling'] = $false
     $builder['MultiSubnetFailover'] = [bool]$Config.MultiSubnet
-    $builder['Application Name'] = 'SCCM SQL Triage'
+    $builder['Application Name'] = $ProbeTag
     [System.Data.SqlClient.SqlConnection]::new($builder.ConnectionString)
 }
 
@@ -69,6 +70,11 @@ function Get-TriageSqlError {
         '4060|4064|database.+(?:offline|not accessible|restoring|suspect)|cannot open database|(?:SQL |, )(?:924|926|927|942|945|976|978)\b' {
             $category = 'Database access'
             $next = 'Verify the catalog, ONLINE state, user access, default database and writable primary. Check the explicit database failure reason in SQL ERRORLOG.'
+            break
+        }
+        'IM002|IM003|data source name not found|specified driver could not be loaded' {
+            $category = 'SQL driver'
+            $next = 'Verify ODBC Driver 18, the application architecture and the ConfigMgr release. No login is expected if the client driver cannot load.'
             break
         }
         'SSPI|Kerberos|untrusted domain|18452' {
@@ -146,6 +152,9 @@ SELECT ORIGINAL_LOGIN() AS LoginName, SUSER_SNAME() AS EffectiveLogin, DB_NAME()
        CONVERT(nvarchar(40), CONNECTIONPROPERTY('auth_scheme')) AS Authentication,
        CONVERT(nvarchar(40), CONNECTIONPROPERTY('net_transport')) AS Transport,
        CONVERT(int, CONNECTIONPROPERTY('local_tcp_port')) AS LocalPort,
+       CONVERT(nvarchar(64), CONNECTIONPROPERTY('client_net_address')) AS ClientAddress,
+       CONVERT(nvarchar(64), CONNECTIONPROPERTY('local_net_address')) AS LocalAddress,
+       IS_SRVROLEMEMBER(N'sysadmin') AS CurrentIsAdmin,
        DATEPART(TZOFFSET, SYSDATETIMEOFFSET()) AS UtcOffsetMinutes, SYSUTCDATETIME() AS ClockUtc;
 '@
     Get-TriageSqlRow $Connection $sql $Timeout

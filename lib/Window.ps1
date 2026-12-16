@@ -60,7 +60,7 @@ function Update-TriageWindowProgress {
 }
 
 function Start-TriageWorker {
-    param($Ui, [string]$Task, [string]$InputPath = '')
+    param($Ui, [string]$Task, [string]$InputPath = '', [pscredential]$VmCredential = $null)
     if ($Ui.Worker) { return }
     $progress = [hashtable]::Synchronized(@{ Percent = 0; Message = 'Starting…'; Failure = '' })
     if ($Ui.Config.RunInWindow) {
@@ -72,7 +72,7 @@ function Start-TriageWorker {
         try {
             $progress.Message = 'Running in the main window'
             Update-TriageWindowProgress 2 'Working in this window…'
-            $items = @(Invoke-TriageOperation $Ui.Config.PSObject.Copy() $Task $progress $Ui.Run $InputPath)
+            $items = @(Invoke-TriageOperation $Ui.Config.PSObject.Copy() $Task $progress $Ui.Run $InputPath $VmCredential)
             Show-TriageReply $Ui $Task $items
         } catch {
             if ($Ui.Worker.Cancelled) { Set-TriageStatus $Ui 'Cancelled. Previous results remain available. Partial files may remain.' }
@@ -85,13 +85,13 @@ function Start-TriageWorker {
         return
     }
     $work = {
-        param($HomeFolder, $Settings, $Operation, $State, $Existing, $File)
+        param($HomeFolder, $Settings, $Operation, $State, $Existing, $File, [pscredential]$VmCredential)
         $ErrorActionPreference = 'Stop'
         try {
             $State.Message = 'Authorizing the background libraries'
             . (Join-Path $HomeFolder 'lib\Load.ps1')
             $State.Message = 'Starting the operation'
-            Invoke-TriageOperation $Settings $Operation $State $Existing $File
+            Invoke-TriageOperation $Settings $Operation $State $Existing $File $VmCredential
         } catch {
             $State.Failure = "$($_.FullyQualifiedErrorId) / $([IO.Path]::GetFileName($_.InvocationInfo.ScriptName)) / line $($_.InvocationInfo.ScriptLineNumber)"
             throw
@@ -106,7 +106,7 @@ function Start-TriageWorker {
         $space.ThreadOptions = 'ReuseThread'
         $space.Open()
         $pipe.Runspace = $space
-        $null = $pipe.AddScript($work.ToString()).AddArgument($script:TriageHome).AddArgument($Ui.Config.PSObject.Copy()).AddArgument($Task).AddArgument($progress).AddArgument($Ui.Run).AddArgument($InputPath)
+        $null = $pipe.AddScript($work.ToString()).AddArgument($script:TriageHome).AddArgument($Ui.Config.PSObject.Copy()).AddArgument($Task).AddArgument($progress).AddArgument($Ui.Run).AddArgument($InputPath).AddArgument($VmCredential)
         $Ui.Worker = [pscustomobject]@{
             Pipe = $pipe; Space = $space; Async = $pipe.BeginInvoke(); Progress = $progress; Task = $Task; Cancelled = $false
             Started = [datetime]::UtcNow; DelayLogged = $false
@@ -175,6 +175,7 @@ function Open-TriageEvidence {
     param($Ui, [string]$Action)
     $picker = [Microsoft.Win32.OpenFileDialog]::new()
     $picker.Title = if ($Action -eq 'Compare') { 'Choose an endpoint evidence.json' } else { 'Open saved SCCM evidence' }
+    if ($Action -eq 'Pair') { $picker.Title = 'Select the other site server''s local HA evidence.json' }
     $picker.Filter = 'Evidence snapshots (*.json)|*.json'
     $picker.InitialDirectory = $Ui.Paths.Output
     $picker.CheckFileExists = $true
@@ -185,7 +186,72 @@ function Invoke-TriageUiAction {
     param($Ui, [string]$Action)
     try {
         switch ($Action) {
-            RunLive { Start-TriageWorker $Ui Live }
+            RunLive {
+                if (!(Show-TriageVmSignIn $Ui)) { Start-TriageWorker $Ui Live }
+            }
+            CancelVm { Close-TriageVmSignIn $Ui; Set-TriageStatus $Ui 'Run cancelled.' }
+            SkipVm { Close-TriageVmSignIn $Ui; Start-TriageWorker $Ui Live }
+            ConnectVm {
+                $secure = $Ui.VmPassword.SecurePassword
+                if (!$Ui.VmUser.Text.Trim() -or !$secure.Length) {
+                    $secure.Dispose()
+                    Set-TriageStatus $Ui 'Enter both sign-in fields or choose Skip VMware.' -Problem
+                    return
+                }
+                $credential = [pscredential]::new($Ui.VmUser.Text.Trim(),$secure)
+                Close-TriageVmSignIn $Ui
+                Start-TriageWorker $Ui Live -VmCredential $credential
+            }
+            RefreshPowerCli { $Ui.PowerCliState.Text = (Get-TriagePowerCliState).Detail }
+            CopyPowerCli {
+                [Windows.Clipboard]::SetText($Ui.InstallPowerCli.Text)
+                Set-TriageStatus $Ui 'Install command copied. Review with your VMware administrator before use.'
+            }
+            PrepareSupport { if ($Ui.Run) { Show-TriageSharing $Ui } }
+            CloseSupport { Close-TriageSharing $Ui; Set-TriageStatus $Ui 'Back to the investigation.' }
+            SaveSupport {
+                $file = Export-TriageSupportPackage $Ui.Run $Ui.SupportPreview.Text -Reviewed:([bool]$Ui.ShareConsent.IsChecked)
+                Close-TriageSharing $Ui
+                Set-TriageStatus $Ui "Saved locally in $file"
+            }
+            CopyPrompt {
+                if ($Ui.SupportPreview) {
+                    [Windows.Clipboard]::SetText($Ui.SupportPreview.Prompt)
+                    Set-TriageStatus $Ui 'Copied the prompt only. No evidence was sent.'
+                }
+            }
+            CopyTag {
+                if ($Ui.Run.ProbeTag -cmatch '\ASCCM SQL Triage [a-f0-9]{8}\z') {
+                    [Windows.Clipboard]::SetText([string]$Ui.Run.ProbeTag)
+                    Set-TriageStatus $Ui "Copied application marker $($Ui.Run.ProbeTag) for the DBA or SQL trace settings."
+                }
+            }
+            Pair { Open-TriageEvidence $Ui Pair }
+            ShowXe { Show-TriageXeView $Ui }
+            NewXe { Show-TriageXeView $Ui -NewPlan }
+            CloseXe { Close-TriageXeView $Ui }
+            SaveXe {
+                $path = Export-TriageXePlan $Ui.XePlan
+                $Ui.SaveXe.IsEnabled = $false
+                Set-TriageStatus $Ui "Saved both SQL files in $path. Review with the DBA."
+            }
+            LiveXe {
+                $sessionName = $Ui.XeSession.Text.Trim()
+                if ($sessionName -cnotmatch '\ASccmTriage_[a-f0-9]{16}\z') { throw 'Enter the exact session name produced by this tool.' }
+                if (!$Ui.Config.SqlHost -or !$Ui.Config.TestLogin) { throw 'Confirm the SQL target and enable Windows SQL login in Settings first.' }
+                Close-TriageXeView $Ui
+                Start-TriageWorker $Ui ReadXe $sessionName
+            }
+            FileXe {
+                $picker = [Microsoft.Win32.OpenFileDialog]::new()
+                $picker.Title = 'Open the exported login grid with column headers'
+                $picker.Filter = 'UTF-8 login CSV (*.csv)|*.csv'
+                if ($Ui.Config.CsvFolder) { $picker.InitialDirectory = $Ui.Config.CsvFolder }
+                if ($picker.ShowDialog($Ui.Window)) {
+                    Close-TriageXeView $Ui
+                    Start-TriageWorker $Ui OpenXe $picker.FileName
+                }
+            }
             ReviewFiles { Start-TriageWorker $Ui Files }
             Screenshots {
                 if ($Ui.Reference) { Start-TriageWorker $Ui Open $Ui.ReferencePath }
@@ -286,6 +352,16 @@ function New-TriageWindow {
     $ui.RuntimeTab.Add_GotFocus({
         if (!$script:TriageUI.RuntimeInfo.Text) { $script:TriageUI.RuntimeInfo.Text = Get-TriageExecutionInfo }
     })
+    foreach ($field in 'SiteRole','InstallState','NodeState','TraceScope','RightsReview') {
+        $ui["Edit$field"].ItemsSource = @(Get-TriageChoices $field)
+    }
+    $ui.SettingsTabs.Add_SelectionChanged({
+        param($sender,$eventArgs)
+        $state = $script:TriageUI
+        if ($eventArgs.OriginalSource -eq $sender -and $sender.SelectedItem -eq $state.VmTab -and !$state.PowerCliState.Text) {
+            $state.PowerCliState.Text = (Get-TriagePowerCliState).Detail
+        }
+    })
     $ui.EditLogLevel.ItemsSource = @('Off','Normal','Verbose','Debug')
     $ui.EditSiteZone.ItemsSource = @([TimeZoneInfo]::GetSystemTimeZones() | ForEach-Object Id)
     $ui.EditSqlZone.ItemsSource = $ui.EditSiteZone.ItemsSource
@@ -300,11 +376,13 @@ function New-TriageWindow {
     $clicked = { param($sender,$eventArgs) Invoke-TriageUiAction $script:TriageUI ([string]$sender.Tag) }
     $bindings = @{
         RunButton='RunLive'; FileButton='ReviewFiles'; ScreenshotButton='Screenshots'; LoadButton='OpenRun'
-        CompareButton='Compare'; GenerateButton='Generate'; OutputButton='Output'; LogButton='Logs'
+        PairButton='Pair'; CompareButton='Compare'; GenerateButton='Generate'; OutputButton='Output'; LogButton='Logs'
         OpenHtmlButton='OpenReport'; SettingsButton='Settings'; GuideButton='Guide'; StopButton='Stop'
     }
     foreach ($button in 'CancelSettings','SaveSettings','Redetect','RefreshRuntime','Rolling','SqlPreset','SetupPreset','SpanPreset',
-        'PickSiteLogs','PickSetupLogs','PickSqlLogs','PickClientLogs','PickClientSetup','PickTaskLogs','PickEventFiles') {
+        'PickContentShare','PickDpLogs','PickCsvFolder','RefreshPowerCli','CopyPowerCli','CancelVm','SkipVm','ConnectVm',
+        'NewXe','SaveXe','LiveXe','FileXe','CloseXe',
+        'CloseSupport','SaveSupport','CopyPrompt','PickSiteLogs','PickSetupLogs','PickSqlLogs','PickClientLogs','PickClientSetup','PickTaskLogs','PickEventFiles') {
         $bindings[$button] = $button
     }
     foreach ($key in $bindings.Keys) { $ui[$key].Tag = $bindings[$key]; $ui[$key].Add_Click($clicked) }
@@ -336,6 +414,10 @@ function New-TriageWindow {
             Show-TriagePlan $state
         }
     })
+    $ui.ShareConsent.Add_Checked({ $script:TriageUI.SaveSupport.IsEnabled = $true })
+    $ui.ShareConsent.Add_Unchecked({ $script:TriageUI.SaveSupport.IsEnabled = $false })
+    $ui.CheckFilter.Add_TextChanged({ Set-TriageCheckFilter $script:TriageUI })
+    $ui.AttentionOnly.Add_Click({ Set-TriageCheckFilter $script:TriageUI })
     $ui.Filter.Add_TextChanged({ Set-TriageTimelineFilter $script:TriageUI })
     $ui.Window.Add_Closing({
         param($sender,$eventArgs)
@@ -343,7 +425,10 @@ function New-TriageWindow {
             $eventArgs.Cancel = $true
             $script:TriageUI.ClosePending = $true
             Stop-TriageWorker $script:TriageUI
-        } else { $script:TriageUI.Timer.Stop() }
+        } else {
+            $script:TriageUI.VmPassword.Clear()
+            $script:TriageUI.Timer.Stop()
+        }
     })
     $ui.Suppress = $false
     Show-TriagePlan $ui

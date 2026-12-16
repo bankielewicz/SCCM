@@ -1,0 +1,37 @@
+name: Windows verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [powershell.exe, pwsh.exe]
+    name: Verify with ${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stage Pester in the temporary runner directory
+        shell: pwsh
+        run: |
+          $modules = Join-Path $env:RUNNER_TEMP 'SccmTestModules'
+          New-Item -ItemType Directory -Path $modules -Force | Out-Null
+          Save-PSResource -Name Pester -Version 5.7.1 -Repository PSGallery -TrustRepository -Path $modules -ErrorAction Stop
+      - name: Check launcher parity and run the offline desktop suite
+        shell: pwsh
+        run: |
+          $modules = Join-Path $env:RUNNER_TEMP 'SccmTestModules'
+          $env:PSModulePath = $modules + [IO.Path]::PathSeparator + $env:PSModulePath
+          & '${{ matrix.edition }}' -NoProfile -NonInteractive -STA -File .\tests\Invoke-Verification.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

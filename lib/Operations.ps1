@@ -1,7 +1,10 @@
 ﻿# Both hosts call the same operations. No command text or arguments come from a snapshot.
 function Invoke-TriageOperation {
-    param($Settings, [string]$Operation, $State, $Existing, [string]$File)
+    param($Settings, [string]$Operation, $State, $Existing, [string]$File, [pscredential]$VmCredential = $null)
     $ErrorActionPreference = 'Stop'
+    if ($Operation -in 'ReadXe','OpenXe' -and !$Settings.TraceMarker -and $Existing.ProbeTag -cmatch '\ASCCM SQL Triage [a-f0-9]{8}\z') {
+        $Settings.TraceMarker = $Existing.ProbeTag
+    }
     switch ($Operation) {
         'Report' {
             $State.Message = 'Generating the offline HTML report…'
@@ -18,7 +21,23 @@ function Invoke-TriageOperation {
             $State.Percent = 30
             Merge-TriageEndpoint $Existing (Read-TriageSnapshot $File) $Settings
         }
-        default { Invoke-TriageRun $Settings $Operation $State }
+        'ReadXe' {
+            $State.Message = 'Reading the selected SQL Extended Events session…'
+            Invoke-TriageCaptureReview $Settings $State -SessionName $File
+        }
+        'OpenXe' {
+            $State.Message = 'Reading the selected SQL login CSV…'
+            Invoke-TriageCaptureReview $Settings $State -Path $File
+        }
+        'Pair' {
+            $State.Message = 'Comparing active and passive site server evidence…'
+            $State.Percent = 35
+            Merge-TriageSites $Existing (Read-TriageSnapshot $File) $Settings
+        }
+        default {
+            try { Invoke-TriageRun $Settings $Operation $State $VmCredential }
+            finally { if ($VmCredential) { $VmCredential.Password.Dispose() } }
+        }
     }
 }
 

@@ -13,7 +13,7 @@
 }
 
 function Get-TriageService {
-    param($Context, [string]$Computer, [string]$Name, [switch]$Optional)
+    param($Context, [string]$Computer, [string]$Name, [switch]$Optional, [string]$Prefix = '')
     $query = @{
         ClassName = 'Win32_Service'; Filter = "Name='$Name'"; Property = @('Name','State','StartName','StartMode')
         OperationTimeoutSec = $Context.Config.Timeout; ErrorAction = 'Stop'
@@ -23,7 +23,7 @@ function Get-TriageService {
     try {
         $service = Get-CimInstance @query
         if (!$service) {
-            Add-TriageCheck $Context "Service.$Name" $Name Unknown "Service absent on $Computer." $hint Service
+            Add-TriageCheck $Context "Service.$Prefix$Name" $Name Unknown "Service absent on $Computer." $hint Service
             return
         }
         $status = 'Passed'
@@ -31,10 +31,10 @@ function Get-TriageService {
             $status = 'Warning'
             if ($Optional) { $status = 'Info'; $hint = 'A demand-start service may be idle. Check its events at the failure time.' }
         }
-        Add-TriageCheck $Context "Service.$Name" $Name $status "$Computer / $($service.State) / $($service.StartMode) / $($service.StartName)" $hint Service
+        Add-TriageCheck $Context "Service.$Prefix$Name" $Name $status "$Computer / $($service.State) / $($service.StartMode) / $($service.StartName)" $hint Service
         return $service
     } catch {
-        Add-TriageCheck $Context "Service.$Name" $Name Unknown "$Computer / $($_.Exception.Message)" 'Service inventory was unavailable. Check locally or verify existing CIM read access.' Coverage
+        Add-TriageCheck $Context "Service.$Prefix$Name" $Name Unknown "$Computer / $($_.Exception.Message)" 'Service inventory was unavailable. Check locally or verify existing CIM read access.' Coverage
     }
 }
 
@@ -67,18 +67,6 @@ function Get-TriageWindowsHealth {
     if ($Context.SiteScope) {
         Get-TriageSiteIdentity $Context
         $null = Get-TriageService $Context $cfg.SiteServer 'SMS_EXECUTIVE'
-        if (Test-TriageLocalHost $cfg.SiteServer) {
-            $drivers = foreach ($major in 18,17) {
-                $name = "ODBC Driver $major for SQL Server"
-                $path = Get-TriageRegistryValue "SOFTWARE\ODBC\ODBCINST.INI\$name" Driver
-                if ($path -and [IO.File]::Exists($path)) { "$name $([Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion)" }
-            }
-            if ($drivers) {
-                Add-TriageCheck $Context Driver 'Site SQL drivers' Info ($drivers -join ' / ') 'Compare with the driver required by the installed ConfigMgr build. This tool uses .NET SqlClient.' Driver
-            } else {
-                Add-TriageCheck $Context Driver 'Site SQL drivers' Unknown 'No readable 64-bit Microsoft ODBC 17 or 18 registration detected.' 'Verify the supported driver and version for this ConfigMgr build, especially after setup.' Driver
-            }
-        }
     }
     if ($Context.SqlScope -and $Context.Node) {
         $service = 'MSSQLSERVER'
@@ -131,9 +119,11 @@ function Read-TriageEventLog {
             $eventItem = $_
             $bucket.Read++
             $provider = [string]$eventItem.ProviderName
-            if ($provider -match 'WindowsUpdateClient|BITS-Client' -and !$Context.ClientScope) { return }
+            if ($provider -match 'WindowsUpdateClient' -and !$Context.ClientScope) { return }
+            if ($provider -match 'BITS-Client' -and !$Context.ClientScope -and !$Context.DistributionScope) { return }
+            if ($provider -match 'VMware|vmxnet3|pvscsi' -and (!$Context.SiteScope -or (Test-TriageSameHost $Computer $Context.Config.DpServer))) { return }
             if ($provider -match '^MSSQL|^SQLAgent|^SQLSERVERAGENT|^SQLBrowser' -and !$Context.SqlScope) { return }
-            if ($provider -match '^(?:MSSQL|SQLSERVERAGENT|SQLAgent|SQLBrowser|SMS|Configuration Manager|Ccm|Schannel|Service Control Manager|NETLOGON|LsaSrv|Kerberos|FailoverClustering|Microsoft-Windows-(?:Schannel|Security-Kerberos|DNS-Client|FailoverClustering|Time-Service|WindowsUpdateClient|BITS-Client|WMI-Activity)|MsiInstaller|IIS|WAS|Disk|Ntfs|StorPort|Application Error|\.NET Runtime)') {
+            if ($provider -match '^(?:MSSQL|SQLSERVERAGENT|SQLAgent|SQLBrowser|SMS|Configuration Manager|Ccm|Schannel|Service Control Manager|NETLOGON|LsaSrv|Kerberos|FailoverClustering|Microsoft-Windows-(?:Schannel|Security-Kerberos|DNS-Client|FailoverClustering|Time-Service|WindowsUpdateClient|BITS-Client|WMI-Activity)|MsiInstaller|IIS|WAS|VMware|vmxnet3|pvscsi|Disk|Ntfs|StorPort|Application Error|\.NET Runtime)') {
                 $message = [string]$eventItem.Message
                 if ($provider -match '^(Service Control Manager|Application Error|\.NET Runtime)' -and $message -notmatch 'SMS_|CCM|Configuration Manager|SQL Server|MSSQL|WSUS|W3SVC|Windows Update|BITS|sitecomp|smsexec') { return }
                 if (!$message) { $message = 'Provider message unavailable. Review the event on the source computer.' }
@@ -144,6 +134,8 @@ function Read-TriageEventLog {
                 if ($provider -match '^MSSQL' -and $eventItem.Id -eq 18456) { $signal = 'Login rejected' }
                 if ($provider -match 'Schannel') { $signal = 'TLS or handshake' }
                 if ($provider -match 'DNS-Client') { $signal = 'Name resolution' }
+                if ($provider -match 'VMware|vmxnet3|pvscsi') { $signal = 'VM guest' }
+                if ($provider -match '^IIS|^WAS' -and $Context.DistributionScope) { $signal = 'DP web service' }
                 if ($eventItem.TimeCreated) {
                     Add-TriageRecord $Context $bucket $eventItem.TimeCreated.ToUniversalTime() $signal $message "$provider / ID $($eventItem.Id) / record $($eventItem.RecordId)"
                 } else { $bucket.Undated++ }
@@ -167,6 +159,8 @@ function Read-TriageEvents {
         if ($Context.SiteScope) { $nodes += $cfg.SiteServer }
         if ($Context.SqlScope -and $Context.Node) { $nodes += $Context.Node }
         if ($Context.ClientScope) { $nodes += [Environment]::MachineName }
+        if ($Context.DistributionScope -and $cfg.DpServer) { $nodes += $cfg.DpServer }
+        if ($Context.HaScope -and $cfg.PeerSite) { $nodes += $cfg.PeerSite }
         foreach ($node in ($nodes | Select-Object -Unique)) {
             foreach ($channel in 'Application','System') {
                 Read-TriageEventLog $Context $node $channel "$node/$channel" ''
@@ -177,7 +171,7 @@ function Read-TriageEvents {
     }
     if ($cfg.EventFiles) {
         $files = 0
-        foreach ($role in 'Site-','SQL-','Client-','') {
+        foreach ($role in 'Site-','Peer-','SQL-','DP-','Client-','') {
             foreach ($channel in 'Application','System') {
                 $name = "$role$channel.evtx"
                 $path = [IO.Path]::Combine($cfg.EventFiles,$name)
@@ -187,7 +181,7 @@ function Read-TriageEvents {
             }
         }
         if (!$files) {
-            Add-TriageCheck $Context EventFiles 'Exported events' Unknown 'No supported EVTX files were accessible.' 'Use Application.evtx or System.evtx, optionally prefixed by Site-, SQL- or Client-.' Coverage
+            Add-TriageCheck $Context EventFiles 'Exported events' Unknown 'No supported EVTX files were accessible.' 'Use Application.evtx or System.evtx, optionally prefixed by Site-, Peer-, SQL-, DP- or Client-.' Coverage
         }
     }
 }

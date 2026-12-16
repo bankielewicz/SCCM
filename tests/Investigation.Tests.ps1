@@ -163,7 +163,7 @@ Describe 'SCCM investigations' {
     It 'restricts exported endpoint settings to the target and excludes local identity and folders' {
         $path = Export-TriageEndpointSettings $script:Config
         $data = [IO.File]::ReadAllText($path) | ConvertFrom-Json
-        $data.PSObject.Properties.Name.Count | Should -Be 8
+        $data.PSObject.Properties.Name.Count | Should -Be 9
         $data.PSObject.Properties.Name | Should -Not -Contain 'Identity'
         $data.PSObject.Properties.Name | Should -Not -Contain 'SiteLogs'
         (Get-TriageEndpointConfig).SqlHost | Should -BeNullOrEmpty

@@ -1,6 +1,12 @@
 ﻿function Get-TriageAdvice {
     param([string]$Signal)
     switch -Regex ($Signal) {
+        '^HA transition' { return 'Refresh Site Server Status and review FailoverMgr on both servers. On the passive server follow setup into SiteComp and FailoverMgr. Attach the first native error and exact step.' }
+        '^DP validation' { return 'Match the package, revision and hash at the source and distribution point. Check SMSdpmon and smsdpprov before planning any redistribution.' }
+        '^DP transfer|DP web service' { return 'Compare distmgr and PkgXferMgr with the selected distribution point logs, free space, IIS events and HTTP status. Identify the first failed transfer and its job ID.' }
+        '^VM ' { return 'Ask the virtualization owner to verify the event time, affected VM, historical ESXi placement and any guest impact. Compare Windows and SQL events before linking it to the incident.' }
+        'SQL driver' { return 'Verify the installed product version against the site release and the bitness of the consuming component. Try the optional validated ODBC comparison from the same node.' }
+        'Probe rejected' { return 'The tool login failed. Confirm the probe marker, receiving instance, time and SQL ERRORLOG state separately from native site activity.' }
         'Login rejected|Windows authentication' { return 'Match the exact account and client with the SQL ERRORLOG reason and state. Check clock alignment, domain reachability and the service principal for the listener with the DBA and AD team. Avoid speculative permission changes.' }
         'TLS or handshake' { return 'Compare the SQL certificate name, expiry and trust chain on the affected computer with the requested listener. Check Schannel on both hosts and the driver version. Keep TLS validation enabled.' }
         'Name mismatch' { return 'Identify whether the provider reports TLS or Kerberos. Verify the listener against the certificate names and registered SQL service principal.' }
@@ -24,6 +30,8 @@ function Get-TriageCorrelation {
     if (!$Retries.Count -or !$Retries[0].Utc) { return }
     $times = @($Retries | ForEach-Object { [datetimeoffset]::Parse($_.Utc).UtcDateTime })
     $pointer = 0
+    $peer = [string]$Run.Topology.PeerSite
+    $peerOnly = $peer -and !(Test-TriageSameHost $peer $Run.SqlNode)
     $near = 0
     $nameHits = 0
     $example = ''
@@ -31,8 +39,11 @@ function Get-TriageCorrelation {
     $nameDetail = ''
     # Both lists are sorted in UTC. Do not associate the nearest login by time alone.
     foreach ($row in $Run.Records) {
-        if (!$row.Utc -or $row.Signal -notin 'Login rejected','Windows authentication','Database access','TLS or handshake','SQL transition','Transport or timeout','Name resolution') { continue }
-        if ($row.Source -notmatch 'ERRORLOG|/(?:Application|System)|\.evtx$|sitecomp\.|smsexec\.' ) { continue }
+        if (!$row.Utc -or $row.Signal -notin 'Login rejected','Windows authentication','Database access','TLS or handshake','SQL transition','Transport or timeout','Name resolution','SQL driver','HA transition','VM storage','VM network','VM power','VM availability','VM migration','VM snapshot','VM heartbeat','VM guest','Login observed') { continue }
+        if ($row.Source -match '^VMware/Peer|^Peer-' -or ($row.Source -match 'VmEvents\.csv|SqlLogins\.csv' -and $row.Detail -match '^Peer VM|selected host False / peer True')) { continue }
+        if ($row.Source -notmatch 'VmEvents\.csv|VMware/|SqlLogins\.csv|FailoverMgr\.|ERRORLOG|/(?:Application|System)|\.evtx$|sitecomp\.|smsexec\.' ) { continue }
+        if ($row.Source -match '^Export/(?:Peer|DP)-' -or
+            ($peerOnly -and $row.Source -match '^([^/]+)/(?:Application|System)$' -and (Test-TriageSameHost $Matches[1] $peer))) { continue }
         $when = [datetimeoffset]::Parse($row.Utc).UtcDateTime
         while ($pointer -lt $times.Count -and $times[$pointer] -lt $when.AddSeconds(-120)) { $pointer++ }
         if ($pointer -ge $times.Count -or $times[$pointer] -gt $when.AddSeconds(120)) { continue }
@@ -63,6 +74,47 @@ function New-TriageWhy {
     [pscustomobject]@{ State = $State; Question = $Question; Answer = $Answer }
 }
 
+function Add-TriageRoleAdvice {
+    param($Run,$Checks,$Actions,$Observations,[object[]]$Retries)
+    $top = $Run.Topology
+    $ha = $Run.Focus -eq 'Site server HA' -or ($Run.Focus -eq 'All areas' -and
+        ($top.SiteRole -in 'Active site server','Passive site server','Passive candidate' -or $top.PeerSite))
+    if ($top.RightsReview -eq 'Verified by DBA') {
+        $Observations.Add('The DBA reports adequate SQL rights. Preserve this result and confirm the same principal and instance were reviewed. No grant is recommended from this evidence.')
+    }
+    if ($top.TraceScope -in 'Login filter returned no rows','Login-filtered capture') {
+        $Observations.Add('A login-name filter limits this capture. A different caller, a reused connection, the wrong instance, capture timing or a failure before login can leave it empty.')
+    }
+    if ($top.Trace -or $top.TraceScope -in 'Login filter returned no rows','Login-filtered capture' -or ($ha -and $Retries.Count)) {
+        $Actions.Insert(0,(New-TriageAction 'DBA' 'Validate the SQL capture with a control' 'On the instance behind the configured name and port, use a short approved login capture with success and failure events and no login-name filter. Start before a fresh probe. Match the tool marker, source and time. Then isolate the native SCCM retry. Check active sessions for connection reuse.'))
+        $Actions.Insert(1,(New-TriageAction 'SCCM + DBA' 'Locate the first failing layer' 'If the control is missing, verify capture coverage, listener routing, DNS, aliases and port. If only native attempts are missing, verify the emitting host, service, loaded driver, TLS and SSPI. For a rejection, recover SQL ERRORLOG state and client. For a successful login, check site catalog and read results.'))
+        if ($top.Trace.Selected -gt 0) {
+            $Observations.Add('The selected diagnostic marker was seen. It identifies this probe only. Confirm host and instance before correlating other traffic.')
+        }
+    }
+    if ($ha) {
+        $Observations.Add('The SQL prerequisite concerns the Setup user. The site service can use another identity, driver, route or catalog. A passive server must be able to read the shared site database.')
+        if ($top.InstallState -in 'Installation completed / Post Installation not started','Post Installation in progress','Post Installation failed') {
+            $Observations.Add("Reported installation phase $($top.InstallState). Refreshed nodes $($top.NodeState). Verify progress at the post-installation handoff. Promotion is a separate manual operation.")
+        }
+        $Actions.Insert(0,(New-TriageAction 'SCCM admin' 'Verify passive post-installation' 'Refresh Monitoring → Site Server Status. Verify both servers show OK and confirm roles on Sites → Nodes. On the passive server follow ConfigMgrSetup.log into SiteComp.log and FailoverMgr.log from installation completion through the retry. Compare FailoverMgr.log on the active server. Confirm which host produced each error. Do not promote as a test.'))
+        $Actions.Add((New-TriageAction 'Site owner' 'Compare both nodes' 'Run Site server HA locally on each server. Compare HA nodes for release, ODBC product, domain, listener, resolved addresses, SQL destination and site database. Check the remote library and service connection point placement. Confirm setup source matches the active build.'))
+    }
+    if ($Checks['OdbcProbe'].Status -eq 'Failed' -and $Checks['Database'].Status -eq 'Passed') {
+        $Actions.Insert(0,(New-TriageAction 'Site owner' 'Investigate the driver difference' 'The .NET database check passed but the ODBC comparison failed. Match the driver, provider error, effective target and certificate name before changing SQL permissions.'))
+    }
+    if ($Checks['TimeSpread'].Status -in 'Warning','Unknown') {
+        $Actions.Insert(0,(New-TriageAction 'Windows admin' 'Verify clock alignment' 'Review Clocks for offsets and uncertainty. Compare Windows Time Service events at the incident and the time zones used to read each source before ordering retries. Do not adjust clocks from a single measurement.'))
+    }
+    if ($Run.Records.Signal -match '^VM ') {
+        $Observations.Add('VMware events are time-correlated leads. Confirm which guest or host was affected, including migrations, before assigning cause.')
+        $Actions.Add((New-TriageAction 'VMware admin' 'Correlate VM and guest history' (Get-TriageAdvice 'VM availability')))
+    }
+    if ($Run.Focus -eq 'Distribution point') {
+        $Observations.Add('The DP profile uses Windows and content evidence. Use the timeline filter for selected content and verify the exact revision, DP and job ID.')
+    }
+}
+
 function Get-TriageAnalysis {
     param($Run)
     $profiles = @(Get-TriageProfiles $Run.Focus)
@@ -75,12 +127,14 @@ function Get-TriageAnalysis {
     $retries = @($Run.Records | Where-Object { $_.Source -match 'sitecomp\.' -and $_.Signal -in 'SMS ACCESS','Site connection','Site read retry' })
     $setup = @($Run.Records | Where-Object { $_.Signal -eq 'Setup housekeeping' })
     $marker = @($Run.Records | Where-Object { $_.Signal -eq 'Setup marker' })
-    $errors = @($Run.Records | Where-Object { $_.Signal -notin 'Setup housekeeping','Setup marker','Setup progress','SQL success clue','SMS ACCESS','Site connection','Site read retry','Unknown SQL' })
+    $errors = @($Run.Records | Where-Object { $_.Signal -notin 'Setup housekeeping','Setup marker','Setup progress','SQL success clue','HA activity','DP success clue','Content match','Probe observed','Login observed','VM migration','VM snapshot','SMS ACCESS','Site connection','Site read retry','Unknown SQL' })
     $direct = @($retries | Where-Object { $_.Signal -in 'SMS ACCESS','Site connection' })
     $sqlGuide = (Get-TriagePlaybooks)[0]
-    if ($retries.Count) { $primary = $sqlGuide }
+    if ($retries.Count -and $Run.Focus -ne 'Site server HA') { $primary = $sqlGuide }
     elseif ($Run.Focus -eq 'All areas' -and $errors.Count) {
         $areaName = switch -Regex ($errors[0].Signal) {
+            '^HA ' { 'Site server HA'; break }
+            '^DP ' { 'Distribution point'; break }
             'Client|WMI' { 'Client health and policy'; break }
             'Application|Detection|Content' { 'Applications and content'; break }
             'Update' { 'Software updates'; break }
@@ -105,7 +159,8 @@ function Get-TriageAnalysis {
     if ($endpoint) { $scope = "Endpoint database test: $($endpoint.Status). $($endpoint.Detail)" }
     if ($db) { $scope += " User database test: $($db.Status)." }
     if ($Run.Mode -eq 'Example') { $scope = 'Training example only. No live probes or real incident data.' }
-    elseif ($Run.Mode -eq 'Screenshots') { $scope = 'Screenshot evidence only. No live probes. Source clocks and time zones are unverified.' }
+    elseif ($Run.Mode -eq 'Screenshots') { $scope = 'Screenshot evidence only. No live probes. Clock alignment and time zones have not been independently verified.' }
+    elseif ($Run.Mode -eq 'Capture') { $scope = 'SQL Extended Events review. Host and application values come from the client. Match the receiving instance, time and login before assigning cause.' }
     elseif ($Run.Mode -eq 'Files') { $scope = 'Files only. All times depend on source timestamps and selected time zones. No live probes.' }
     elseif (!$checks.ContainsKey('Database') -and !$Run.ServiceMatch -and !$checks.ContainsKey('Identity')) { $scope = 'Local endpoint checks and selected logs. SQL is outside this investigation profile.' }
 
@@ -118,7 +173,8 @@ function Get-TriageAnalysis {
         if ($Run.Case.Summary) { $summary = $Run.Case.Summary }
         $observations.Add("Site evidence: $($retries.Count) retained messages across connection, SMS ACCESS and site-read steps. Several messages can describe one attempt.")
         if ($correlation -and $correlation.Near) {
-            $observations.Add("$($correlation.Near) retained clues within two minutes of a retry. $($correlation.MatchingName) login messages contain the expected account name. Example: $($correlation.Example). Verify domain, client and reason. Timing alone cannot identify the caller.")
+            $clueLabel = if ($correlation.Near -eq 1) { 'clue' } else { 'clues' }
+            $observations.Add("$($correlation.Near) retained $clueLabel within two minutes of a retry. $($correlation.MatchingName) login messages contain the expected account name. Example: $($correlation.Example). Verify domain, client and reason. Timing alone cannot identify the caller.")
             if ($correlation.Native) { $observations.Add("Nearby server state · $($correlation.Native) Verify its adjacent reason and client in the original file. Concurrent connections can produce unrelated states.") }
             if ($correlation.NamedLogin) { $observations.Add("Expected name in a login message · $($correlation.NamedLogin) Verify the full domain and source address.") }
         } elseif (!$Run.Case) {
@@ -151,6 +207,17 @@ function Get-TriageAnalysis {
             $summary = 'Check the full setup outcome and any later component failures before attributing an outage to console or shortcut messages.'
         }
     }
+    if ($Run.Mode -eq 'Capture' -and $Run.Topology.Trace) {
+        $trace = $Run.Topology.Trace
+        $Observations.Add("Capture includes $($trace.InWindow) events in the review window, $($trace.Probes) tagged diagnostic events and $($trace.Site) non-tool events naming the selected site host. A client-supplied host name alone cannot identify SCCM.")
+        if (!$errors.Count -and !$trace.Site) {
+            $title = 'No confirmed site activity in this capture'
+            $summary = 'Check the instance, time range, host filter and marker. Reused connections and failures before login can leave no matching login event.'
+        } elseif (!$errors.Count) {
+            $title = 'Login activity from the selected host'
+            $summary = 'Verify the application and actual login against the site retry. Confirm the target catalog and a successful site read separately.'
+        }
+    }
     if ($Run.Case.Gap) { $observations.Add([string]$Run.Case.Gap) }
     if ($failures.Count) {
         $lead = $failures[0]
@@ -161,7 +228,7 @@ function Get-TriageAnalysis {
         }
     }
     if ($warnings.Count) {
-        if (!$retries.Count -and !$failures.Count -and !$errors.Count) {
+        if (!$retries.Count -and !$failures.Count -and !$errors.Count -and $Run.Mode -ne 'Capture') {
             $title = 'Review ' + $warnings[0].Name
             $summary = $warnings[0].Detail
         }
@@ -208,6 +275,7 @@ function Get-TriageAnalysis {
         $actions.Add((New-TriageAction 'Operator' $primary.Question $primary.Start))
         $actions.Add((New-TriageAction 'Investigator' 'Isolate the failing stage' $primary.Isolate))
     }
+    Add-TriageRoleAdvice $Run $checks $actions $observations $retries
     if ($gaps.Count) { $observations.Add("$($gaps.Count) incomplete, unavailable or skipped checks. See collection details for the limits of this result.") }
     $actions.Add((New-TriageAction 'Incident owner' 'Prove recovery' $primary.Verify))
 
@@ -227,7 +295,11 @@ function Get-TriageAnalysis {
         $answer = 'The site message alone cannot distinguish a listener failure, TLS, Windows authentication or database availability. Obtain a matching native error and source address.'
         if ($correlation -and $correlation.Near) { $answer = "Lead: $($correlation.Example). Check exact login, client address and server state before assigning cause." }
         $whys.Add((New-TriageWhy 'Open' $question $answer))
-        $whys.Add((New-TriageWhy 'Test' 'Why did it happen at that time?' 'Compare the last healthy read with SQL restart or failover, DNS, certificate, service identity and setup history. Look for successful site reads after any proposed change.'))
+        if ($Run.Focus -eq 'Site server HA') {
+            $whys.Add((New-TriageWhy 'Test' 'How could Setup pass while the site service retries?' 'The prerequisite checks the user running Setup. Match the later Site Component Manager process, original SQL login, driver, actual destination and first post-installation error. A green check cannot prove later service access.'))
+        } else {
+            $whys.Add((New-TriageWhy 'Test' 'Why did it happen at that time?' 'Compare the last healthy read with SQL restart or failover, DNS, certificate, service identity and setup history. Look for successful site reads after any proposed change.'))
+        }
     } else {
         $whys.Add((New-TriageWhy 'Evidence' 'Why was this case opened?' "$title. $summary"))
         $whys.Add((New-TriageWhy 'Test' 'Why did this stage fail?' $primary.Start))

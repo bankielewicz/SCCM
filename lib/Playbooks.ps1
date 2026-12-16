@@ -11,6 +11,24 @@ function Get-TriagePlaybooks {
             Verify = 'Verify a successful site read after the failure and watch several retry intervals. Check Component Status for new errors. A user connection alone cannot close this incident.'
         }
         [pscustomobject]@{
+            Name = 'Site server HA'
+            Site = 'sitecomp smsexec smsdbmon SMSProv hman FailOverMgr schedule sender CMUpdate'
+            Client = ''
+            Question = 'Can the proposed passive site server reach the same site database?'
+            Start = 'Refresh Monitoring > Site Server Status and check Sites > Nodes. Track FailoverMgr on the active server, ConfigMgrSetup on the passive server, then SiteComp and FailoverMgr on the passive server. A completed SQL prerequisite describes the Setup user.'
+            Isolate = 'Collect on each node. Compare site code, release, SQL target, resolved addresses, certificate path, driver, original login and the shared remote content library. Separate passive site setup from SQL availability group failover.'
+            Verify = 'Confirm both nodes show OK in Site Server Status. Verify the passive server reads the expected site database, the active node still processes work, and content distribution succeeds. Do not promote a server as a diagnostic test.'
+        }
+        [pscustomobject]@{
+            Name = 'Distribution point'
+            Site = 'distmgr PkgXferMgr'
+            Client = ''
+            Question = 'Where did content delivery to this distribution point stop?'
+            Start = 'Choose the DP and log folder in Settings. Follow one package and version through Distribution Status, distmgr and PkgXferMgr on the site, then smsdpprov, SMSdpmon or PullDP at the DP.'
+            Isolate = 'Check the role installation account, IIS, disk space, transfer errors, content validation and DP group membership. Compare a healthy DP for the same package. A client location issue can occur even after distribution succeeds.'
+            Verify = 'Confirm a successful distribution for the same content version, a healthy DP status, then a fresh client location and download from the intended DP. Keep the original failed job details.'
+        }
+        [pscustomobject]@{
             Name = 'Setup and servicing'
             Site = 'CMUpdate hman sitecomp smsexec'
             Client = ''
@@ -76,6 +94,17 @@ function Get-TriageProfiles {
 
 function Get-TriageSignal {
     param([string]$Message, [string]$Source, [bool]$Flagged = $false)
+    if ($Source -match 'FailOverMgr|sms_failover_manager') {
+        if ($Message -match 'fail(?:ed|ure)|\berror\b(?!\s*(?:code\s*)?[:=]?\s*(?:0x0+|0)\b)|denied|not available|timeout') { return 'HA transition' }
+        if ($Message -match 'passive|promot|demot|active mode|post[ -]?install') { return 'HA activity' }
+    }
+    if ($Source -match 'smsdpmon|smsdpprov|smsdpusage|PullDP|DistMgr|PkgXferMgr|^DP/') {
+        if ($Message -match '0x80070070|not enough (?:free )?space|disk is full|insufficient disk') { return 'Disk space' }
+        if ($Message -match 'hash mismatch|0x80091007|content validation.+fail|corrupt(?:ed)? content') { return 'DP validation' }
+        if ($Message -match '0x80070005|access (?:is )?denied|unauthorized|HTTP.+\b(?:401|403)\b') { return 'Access denied' }
+        if ($Message -match 'successfully (?:processed|distributed|transferred|installed|validated)|(?:transfer|distribution|validation).+succeeded') { return 'DP success clue' }
+        if ($Message -match 'failed|failure|error[: ]+[1-9]|0x[89a-f][0-9a-f]{7}|unavailable|timeout|not responding') { return 'DP transfer' }
+    }
     # Source matters. Win32 error 2 while removing a shortcut is not a SQL connection error.
     if ($Source -match 'ConfigMgrSetup|ConfigMgrPrereq|CMUpdate') {
         switch -Regex ($Message) {
@@ -86,6 +115,7 @@ function Get-TriageSignal {
         }
     }
     switch -Regex ($Message) {
+        'ODBC.+(?:not installed|could not be found|not found|unsupported|missing)|SQL Server Native Client.+(?:required|fail|missing)|data source name not found|\bIM002\b|\bIM003\b' { return 'SQL driver' }
         'failed to connect to (?:the )?SQL Server.*SMS ACCESS' { return 'SMS ACCESS' }
         'GetCurrentSiteInfo.*failed to get SQL connection' { return 'Site connection' }
         'GetSCF.*failed to read site information' { return 'Site read retry' }

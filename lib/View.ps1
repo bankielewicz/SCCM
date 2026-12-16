@@ -68,6 +68,12 @@ function Set-TriageReportState {
     param($Ui)
     $hasRun = $null -ne $Ui.Run
     $canCompare = $hasRun -and $Ui.Run.Mode -eq 'Live' -and !$Ui.Run.ServiceMatch -and $Ui.Run.Target -and $Ui.Run.Database
+    $canPair = $hasRun -and $Ui.Run.Mode -eq 'Live' -and $Ui.Run.Topology.LocalSite -and $Ui.Run.Focus -in 'Site server HA','All areas'
+    $Ui.PairButton.Visibility = if ($canPair) { 'Visible' } else { 'Collapsed' }
+    $Ui.Commands.Pair.IsEnabled = $canPair
+    $Ui.Commands.ShowXe.IsEnabled = (Get-TriageScopes $Ui.Config.Focus).Sql
+    $Ui.Commands.PrepareSupport.IsEnabled = $hasRun
+    $Ui.Commands.CopyTag.IsEnabled = $hasRun -and $Ui.Run.ProbeTag -cmatch '\ASCCM SQL Triage [a-f0-9]{8}\z' -and $Ui.Run.Checks.Id -contains 'ProbeTag'
     $Ui.CompareButton.IsEnabled = $canCompare
     $Ui.Commands.Compare.IsEnabled = $canCompare
     $Ui.GenerateButton.IsEnabled = $hasRun
@@ -83,8 +89,9 @@ function Show-TriagePlan {
     $cfg = $Ui.Config
     $focus = $cfg.Focus
     $profiles = @(Get-TriageProfiles $focus)
-    $site = $focus -in 'Site and SQL','Setup and servicing','Site roles and replication','All areas'
-    $client = $focus -in 'Client health and policy','Applications and content','Software updates','OS deployment','All areas'
+    $scopes = Get-TriageScopes $focus
+    $site = $scopes.Site
+    $client = $scopes.Client
     $period = "Last $($cfg.Hours) hours"
     if ($cfg.Center) { $period = "$($cfg.Center) ± $($cfg.Minutes) min" }
     $target = Get-TriageTarget $cfg
@@ -99,25 +106,41 @@ function Show-TriagePlan {
     }
     Set-TriageSummary $Ui $focus "$period  ·  $($cfg.SiteZone)" $headline $summary $color
     if ($site) {
-        Set-TriageMetrics $Ui @('SITE SERVER','SQL TARGET','DATABASE','WINDOWS IDENTITY') @($cfg.SiteServer,$target,$cfg.Database,$Ui.Account)
+        Set-TriageMetrics $Ui @('SITE SERVER','SQL TARGET','DATABASE','SQL PROBE USER') @($cfg.SiteServer,$target,$cfg.Database,$Ui.Account)
+    } elseif ($scopes.Distribution) {
+        Set-TriageMetrics $Ui @('DISTRIBUTION POINT','CONTENT ID','WINDOWS EVENTS','WINDOWS IDENTITY') @($cfg.DpServer,$cfg.ContentId,$cfg.ReadEvents.ToString(),$Ui.Account)
     } else {
         Set-TriageMetrics $Ui @('LOCAL CLIENT','CLIENT LOGS','WINDOWS EVENTS','WINDOWS IDENTITY') @([Environment]::MachineName,$cfg.ClientLogs,$cfg.ReadEvents.ToString(),$Ui.Account)
     }
     $plan = @(
+        if ($scopes.Ha) {
+            New-TriageRow 'HA' 'Confirm the installation stage' 'Select the role, peer and latest console status in Settings → Site HA.' 'Active and passive' 'Run on both nodes. Open one live result, then choose Compare HA nodes and select the peer evidence.json.'
+        }
+        if ($scopes.Distribution) {
+            New-TriageRow 'DP' 'Trace one distribution job' 'Select the distribution point, log folder and optional content ID in Settings → Distribution.' 'Windows and IIS' 'Check IIS, free space, transfer and validation. Distribution points are excluded from VMware checks.'
+        }
+        if ($site -and $cfg.VmwareEnabled) {
+            New-TriageRow 'VM' 'Review VMware events' 'Review exact VM names and module readiness in Settings → VMware.' 'Optional' 'Live collection requires an explicit sign-in. Review files can read VmEvents.csv without PowerCLI.'
+        }
         if ($site) {
             New-TriageRow '01' 'Site services' 'Check Site Component Manager and SMS Executive, including service identity and state.' 'Windows' 'Compare the actual service account with the Windows login used for SQL.'
-            New-TriageRow '02' 'SQL connection' 'Resolve the configured names, test the SQL port and verify the database and site view.' 'Integrated security' 'A record of each test will show whether it passed, failed or could not be performed.'
+            New-TriageRow '02' 'SQL uses the current Windows identity' 'The GUI connects as the account running PowerShell. After the run, open SQL identity to compare the service and actual SQL login.' 'Integrated security' 'Use an approved service-context run on the site server to test that account separately.'
         }
         if ($client) {
             New-TriageRow 'Client' 'Local endpoint' 'Check SMS Agent Host, BITS, client WMI, assigned site, disk space and restart indicators.' 'Windows' 'Run this profile on the affected client or review exported log files.'
         }
         $names = ((@($profiles.Site) + @($profiles.Client)) -join ' ').Trim() -replace ' +',', '
-        if ($profiles.Name -contains 'Setup and servicing') { $names = 'ConfigMgrSetup, ConfigMgrPrereq, ConfigMgrSetupWizard, ' + $names }
+        if ($scopes.Distribution) { $names += ', smsdpprov, SMSdpmon, PullDP, DataTransferService, SMSPXE' }
+        if ($profiles.Name -contains 'Setup and servicing' -or $scopes.Ha) { $names = 'ConfigMgrSetup, ConfigMgrPrereq, ConfigMgrSetupWizard, ' + $names }
         if ($profiles.Name -contains 'Client health and policy') { $names = 'ccmsetup, ' + $names }
         New-TriageRow 'Logs' 'ConfigMgr evidence' $names 'Active and rotated' 'Settings → Log folders controls where files are read.'
-        New-TriageRow 'Events' 'Application and System' 'Correlate relevant warning and error events using the incident window and source time zones.' 'Event Viewer' 'Review files uses exported EVTX and text logs only.'
+        New-TriageRow 'Events' 'Application and System' 'Correlate relevant warning and error events using the incident window and source time zones.' 'Event Viewer' 'Review files reads exported EVTX, CSV and text logs.'
         New-TriageRow 'Report' 'Guided investigation' 'Review next steps and five whys. Generate an offline report when the run finishes.' 'HTML and JSON' 'Use Report to open evidence, script logs or generated reports.'
     )
+    $Ui.CheckTools.Visibility = 'Collapsed'
+    $Ui.ClocksTab.Visibility = 'Collapsed'
+    $Ui.CaptureTab.Visibility = 'Collapsed'
+    $Ui.IdentityTab.Visibility = 'Collapsed'
     $Ui.ChecksTab.Header = 'Collection plan'
     $Ui.ChecksList.ItemsSource = $plan
     $Ui.Timeline = @()
@@ -148,19 +171,58 @@ function Show-TriageResult {
     if ($Run.Mode -in 'Screenshots','Example') {
         $heading = $Run.Case.Title
         $subheading = $Run.Window
-        Set-TriageMetrics $Ui @('EVIDENCE','SOURCE FILES','TIMELINE','ROOT CAUSE') @($Run.Mode,'2 logs',"$($Run.Records.Count) rows",'Open')
+        $sources = if ($Run.Topology.InstallState) { '2 logs + console' } else { '2 logs' }
+        Set-TriageMetrics $Ui @('EVIDENCE','SOURCES','TIMELINE','ROOT CAUSE') @($Run.Mode,$sources,"$($Run.Records.Count) rows",'Open')
+    } elseif ($Run.Mode -eq 'Capture') {
+        $heading = 'SQL Extended Events'
+        $stats = $Run.Topology.Trace
+        Set-TriageMetrics $Ui @('LOGINS IN WINDOW','SITE HOST','RELATED REJECTIONS','TOOL EVENTS') @([string]$stats.InWindow,[string]$stats.Site,[string]$stats.Rejections,[string]$stats.Probes)
     } elseif ($Run.Mode -eq 'Files') {
         Set-TriageMetrics $Ui @('EVIDENCE','SOURCE TIME','TIMELINE','COVERAGE GAPS') @('Files only',$Run.SiteZone,"$($Run.Records.Count) rows","$($a.Gaps)")
+    } elseif ($Run.Mode -eq 'Pair') {
+        Set-TriageMetrics $Ui @('FIRST SERVER','PEER SERVER','DATABASE','COVERAGE GAPS') @($Run.Computer,$Run.Pair.Computer,$Run.Database,"$($a.Gaps)")
+    } elseif ($Run.Focus -eq 'Distribution point') {
+        Set-TriageMetrics $Ui @('DISTRIBUTION POINT','TIMELINE','COVERAGE GAPS','WINDOWS IDENTITY') @($Run.Topology.DpServer,"$($Run.Records.Count) rows","$($a.Gaps)",$Run.Identity)
     } elseif ($Run.Focus -in 'Client health and policy','Applications and content','Software updates','OS deployment') {
         Set-TriageMetrics $Ui @('LOCAL CLIENT','TIMELINE','COVERAGE GAPS','WINDOWS IDENTITY') @($Run.Computer,"$($Run.Records.Count) rows","$($a.Gaps)",$Run.Identity)
     } else {
-        Set-TriageMetrics $Ui @('SITE SERVER','SQL TARGET','DATABASE','WINDOWS IDENTITY') @($Run.SiteServer,$Run.Target,$Run.Database,$Run.Identity)
+        Set-TriageMetrics $Ui @('SITE SERVER','SQL TARGET','DATABASE','PROBE IDENTITY') @($Run.SiteServer,$Run.Target,$Run.Database,$Run.Identity)
     }
     Set-TriageSummary $Ui $heading $subheading $a.Title $a.Summary $color
     $Ui.ChecksTab.Header = "Checks  $($Run.Checks.Count)"
-    $Ui.ChecksList.ItemsSource = @(foreach ($item in $Run.Checks) {
+    $Ui.CheckRows = @(foreach ($item in $Run.Checks) {
         New-TriageRow $item.Status $item.Name $item.Detail $item.Category $item.Next
     })
+    $Ui.CheckTools.Visibility = 'Visible'
+    $Ui.CheckFilter.Clear()
+    $Ui.AttentionOnly.IsChecked = $false
+    Set-TriageCheckFilter $Ui
+    $Ui.CaptureTab.Visibility = 'Collapsed'
+    if ($Run.Topology.Trace) {
+        $Ui.CaptureList.ItemsSource = @(
+            foreach ($check in $Run.Checks) {
+                if ($check.Id -in 'Trace','TraceScope','XeTarget','Source.SqlLogins.csv','Source.SQL/XE') {
+                    New-TriageRow $check.Status $check.Name $check.Detail $check.Category $check.Next
+                }
+            }
+            foreach ($entry in $Run.Records) {
+                if ($entry.Source -in 'SQL/XE','SqlLogins.csv') {
+                    $tone = if ($entry.Signal -match 'rejected|Database access') { 'warn' } else { 'plain' }
+                    New-TriageRow $entry.Signal $entry.Time $entry.Detail $entry.Source $entry.Reference $tone
+                }
+            }
+        )
+        $Ui.CaptureTab.Visibility = 'Visible'
+        if ($Run.Mode -eq 'Capture') { $Ui.Results.SelectedItem = $Ui.CaptureTab }
+    }
+    $Ui.IdentityTab.Visibility = 'Collapsed'
+    if ($Run.Mode -in 'Live','Endpoint','Comparison','Pair' -and ($Run.Checks.Id -contains 'Identity' -or $Run.Checks.Id -contains 'Database')) {
+        Set-TriageIdentityRows $Ui $Run
+        $Ui.IdentityTab.Visibility = 'Visible'
+    }
+    $clockRows = @($Ui.CheckRows | Where-Object Hint -eq 'Clock')
+    $Ui.ClocksList.ItemsSource = $clockRows
+    $Ui.ClocksTab.Visibility = if ($clockRows.Count) { 'Visible' } else { 'Collapsed' }
     $Ui.Timeline = @(foreach ($record in $Run.Records) {
         $tone = 'plain'
         if ($record.Signal -match 'retry|SMS ACCESS|Site connection|rejected|access|failure') { $tone = 'warn' }
@@ -219,6 +281,128 @@ function Set-TriageEditing {
     if ($Editing) {
         Set-TriageEditor $Ui $Ui.Config
         $Ui.SettingsTabs.SelectedIndex = 0
+        if ($Ui.Config.Focus -eq 'Distribution point') { $Ui.SettingsTabs.SelectedItem = $Ui.DpTab }
+        if ($Ui.Config.Focus -eq 'Site server HA') { $Ui.SettingsTabs.SelectedItem = $Ui.HaTab }
         Set-TriageStatus $Ui 'Settings stay beside this launcher. No passwords are stored.'
     } else { Set-TriageStatus $Ui 'Ready.' }
+}
+
+function Set-TriageCheckFilter {
+    param($Ui)
+    if (!$Ui.Run) { return }
+    $term = $Ui.CheckFilter.Text.Trim()
+    $rows = @(foreach ($row in $Ui.CheckRows) {
+        if ($Ui.AttentionOnly.IsChecked -and $row.Badge -notin 'Unknown','Warning','Failed','Skipped') { continue }
+        $line = "$($row.Title) $($row.Detail) $($row.Next) $($row.Badge) $($row.Hint)"
+        if (!$term -or $line.IndexOf($term,[StringComparison]::OrdinalIgnoreCase) -ge 0) { $row }
+    })
+    $Ui.ChecksList.ItemsSource = $rows
+    $Ui.CheckCount.Text = "$($rows.Count) of $($Ui.CheckRows.Count)"
+}
+
+function Show-TriageSharing {
+    param($Ui)
+    $preview = New-TriageSupportPreview $Ui.Run
+    $Ui.SupportPreview = $preview
+    $Ui.SupportPrompt.Text = $preview.Prompt
+    $Ui.SupportEvidence.Text = $preview.Files['support-evidence.json']
+    $Ui.SupportTimeline.Text = $preview.Files['support-timeline.json']
+    $Ui.ShareConsent.IsChecked = $false
+    $Ui.SupportTabs.SelectedIndex = 0
+    $Ui.MenuBar.IsEnabled = $false
+    $Ui.Workspace.Visibility = 'Collapsed'
+    $Ui.Sharing.Visibility = 'Visible'
+    Set-TriageStatus $Ui 'Review each tab. Only these three files will be packaged.'
+}
+
+function Close-TriageSharing {
+    param($Ui)
+    $Ui.SupportPreview = $null
+    $Ui.SupportPrompt.Clear()
+    $Ui.SupportEvidence.Clear()
+    $Ui.SupportTimeline.Clear()
+    $Ui.ShareConsent.IsChecked = $false
+    $Ui.Sharing.Visibility = 'Collapsed'
+    $Ui.Workspace.Visibility = 'Visible'
+    $Ui.MenuBar.IsEnabled = $true
+}
+
+function Show-TriageVmSignIn {
+    param($Ui)
+    $cfg = $Ui.Config
+    if (!$cfg.VmwareEnabled -or !$cfg.VCenter -or !(Get-TriageScopes $cfg.Focus).Virtualization) { return $false }
+    $window = Get-TriageWindow $cfg
+    if (($window.End - $window.Start).TotalHours -gt 24 -or !(Get-TriagePowerCliState).Ready) { return $false }
+    $targets = @(Get-TriageVmTargets $cfg)
+    if (!$targets.Count) { return $false }
+    $Ui.VmDestination.Text = "https://$($cfg.VCenter):$($cfg.VCenterPort)  ·  $($targets.Name -join ', ')"
+    $Ui.VmPassword.Clear()
+    $Ui.VmUser.Clear()
+    $Ui.MenuBar.IsEnabled = $false
+    $Ui.Workspace.Visibility = 'Collapsed'
+    $Ui.VmLogin.Visibility = 'Visible'
+    $null = $Ui.VmUser.Focus()
+    Set-TriageStatus $Ui 'Sign in for one run or skip VMware and continue the SCCM checks.'
+    return $true
+}
+
+function Close-TriageVmSignIn {
+    param($Ui)
+    $Ui.VmPassword.Clear()
+    $Ui.VmUser.Clear()
+    $Ui.VmLogin.Visibility = 'Collapsed'
+    $Ui.Workspace.Visibility = 'Visible'
+    $Ui.MenuBar.IsEnabled = $true
+}
+
+function Set-TriageIdentityRows {
+    param($Ui,$Run)
+    $actual = if ($Run.SqlLogin) { $Run.SqlLogin } else { 'No confirmed login to the site database' }
+    $master = if ($Run.MasterLogin) { $Run.MasterLogin } else { 'No confirmed login to master' }
+    $service = if ($Run.ServiceAccount) { $Run.ServiceAccount } else { 'Unavailable' }
+    $expected = if ($Run.ExpectedNetwork) { $Run.ExpectedNetwork } else { 'Unverified' }
+    $mode = if ($Run.ServiceMatch) { 'Service' } else { 'Process' }
+    $tag = if ($Run.Checks.Id -contains 'ProbeTag') { $Run.ProbeTag } else { 'No marker recorded' }
+    $Ui.IdentityList.ItemsSource = @(
+        New-TriageRow $mode 'Windows process' "$($Run.Identity) on $($Run.Computer)" 'Probe context' 'SQL uses integrated authentication. Comparing an account name never switches the running identity.'
+        New-TriageRow 'SQL' 'Original login seen by SQL' "Site database / $actual" $Run.RespondingInstance "master / $master"
+        New-TriageRow 'Service' 'Site Component Manager' "Configured service / $service" $Run.SiteServer "Expected on remote SQL / $expected. Verify domain and actual login."
+        if ($Run.Endpoint) {
+            $confirmed = if ($Run.Endpoint.SqlLogin) { $Run.Endpoint.SqlLogin } else { 'No confirmed login to the site database' }
+            New-TriageRow 'Compared' 'Service-context result' "$confirmed / $($Run.Endpoint.Computer)" $Run.Endpoint.CollectedUtc "Endpoint capture marker / $($Run.Endpoint.ProbeTag)"
+        } elseif (!$Run.ServiceMatch) {
+            New-TriageRow 'Next' 'Compare the service' 'Use a protected Invoke-SccmEndpointCheck.ps1 on this site server under its existing authorized service identity.' 'Separate run' 'Open the user result first. Select Compare endpoint and choose the service evidence.json. The helper skips SQL if it cannot verify the identity.'
+        }
+        New-TriageRow 'Capture' 'Application marker' $tag 'Diagnostic client' 'Copy the marker from Investigation. Filtering only by the machine login can exclude an operator test.'
+    )
+}
+
+function Show-TriageXeView {
+    param($Ui,[switch]$NewPlan)
+    if (!(Get-TriageScopes $Ui.Config.Focus).Sql) { throw 'Choose a site and SQL investigation area first.' }
+    $key = @($Ui.Config.SiteServer,$Ui.Config.PeerSite,$Ui.Config.Focus,$Ui.Config.XeSeconds,$Ui.Config.XeAllHosts) -join '|'
+    if ($NewPlan -or !$Ui.XePlan -or $Ui.XeScopeKey -ne $key) {
+        $Ui.XePlan = New-TriageXePlan $Ui.Config
+        $Ui.XeScopeKey = $key
+        $Ui.XeBatch.Text = $Ui.XePlan.Batch
+        $Ui.XeCleanup.Text = $Ui.XePlan.Cleanup
+        $Ui.XeSession.Text = $Ui.XePlan.Name
+        $Ui.SaveXe.IsEnabled = $true
+        $Ui.XeTabs.SelectedIndex = 0
+    }
+    $where = Get-TriageTarget $Ui.Config
+    if (!$where) { $where = 'SQL target not set' }
+    $Ui.XeSummary.Text = "$where  ·  $($Ui.XePlan.Seconds) seconds  ·  $($Ui.XePlan.Scope)"
+    $Ui.Workspace.Visibility = 'Collapsed'
+    $Ui.MenuBar.IsEnabled = $false
+    $Ui.XeReview.Visibility = 'Visible'
+    Set-TriageStatus $Ui 'DBA approval required for capture. Read running session uses the configured Windows SQL login.'
+}
+
+function Close-TriageXeView {
+    param($Ui)
+    $Ui.XeReview.Visibility = 'Collapsed'
+    $Ui.Workspace.Visibility = 'Visible'
+    $Ui.MenuBar.IsEnabled = $true
+    Set-TriageStatus $Ui 'Back to checks. This session name remains available while the window is open.'
 }

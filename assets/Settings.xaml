@@ -180,10 +180,188 @@
                                 </StackPanel>
                             </UniformGrid>
                             <TextBlock Style="{DynamicResource Subtle}" Text="Log limits apply per source. The report flags truncated samples and missing timestamps. Probe timeout applies to SQL, DNS, TCP and CIM. Event Viewer and file access use Windows timeouts."/>
+                            <WrapPanel Margin="0,8,0,0">
+                                <CheckBox x:Name="EditCheckClocks" Content="Compare clocks during live checks" VerticalAlignment="Center" Margin="0,0,26,0"/>
+                                <TextBlock Text="Tolerance (seconds)" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                <TextBox x:Name="EditClockTolerance" Width="74" MaxLength="3" Margin="12,0,0,0" AutomationProperties.Name="Clock tolerance in seconds"/>
+                            </WrapPanel>
+                            <TextBlock Style="{DynamicResource Subtle}" Text="Compares UTC on selected Windows hosts and the SQL instance. Sampling delay and log time zones are reported separately." Margin="0,6,10,0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-                <TabItem Header="Identity comparison">
+                <TabItem x:Name="HaTab" Header="Site HA">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,15,16">
+                            <TextBlock Text="Compare the active and passive site servers" Style="{DynamicResource Section}"/>
+                            <TextBlock Text="Choose Site server HA in the main window. Collect locally on each server, then select Investigation → Compare HA nodes." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,0,12,15"/>
+                            <UniformGrid Columns="2">
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Role of the selected site server" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditSiteRole" AutomationProperties.Name="Role of the selected site server"/>
+                                    <TextBlock Text="Verify in Administration → Sites → Nodes." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Other site server" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditPeerSite" AutomationProperties.Name="Other site server"/>
+                                    <TextBlock Text="Optional hostname for peer clock and event checks." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Installation phase" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditInstallState" AutomationProperties.Name="Installation phase"/>
+                                    <TextBlock Text="Record what Show Status displays." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Refreshed Site Server Status" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditNodeState" AutomationProperties.Name="Refreshed Site Server Status"/>
+                                    <TextBlock Text="Check Monitoring after a refresh." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="ConfigMgr release" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditConfigMgrRelease" AutomationProperties.Name="ConfigMgr release"/>
+                                    <TextBlock Text="Detected from the site build. Blank means unknown." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Remote content library" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" x:Name="PickContentShare" Content="Browse…" Padding="12,5" Margin="9,0,0,0"/>
+                                        <TextBox x:Name="EditContentShare" AutomationProperties.Name="Remote content library"/>
+                                    </DockPanel>
+                                    <TextBlock Text="Optional UNC path. Checks directory visibility only." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <Border CornerRadius="6" Background="#E9F5F3" Padding="15,11" Margin="0,7,20,6">
+                                <TextBlock Text="A green SQL prerequisite checks the Setup user. For post-installation, start with SiteComp.log and FailoverMgr.log on the passive server. Promotion is manual." TextWrapping="Wrap" Foreground="#165B55" LineHeight="20"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem x:Name="TraceTab" Header="SQL trace">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,15,16">
+                            <TextBlock Text="Follow a connection to SQL Server" Style="{DynamicResource Section}"/>
+                            <TextBlock Text="Set the capture context and optional folder. Keep statement text out of the export. Use Investigation → SQL Extended Events for DBA scripts and results." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,0,12,15"/>
+                            <UniformGrid Columns="2">
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Login capture scope" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditTraceScope" AutomationProperties.Name="Login capture scope"/>
+                                    <TextBlock Text="Record any login filter applied by the DBA." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="SQL rights review" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <ComboBox x:Name="EditRightsReview" AutomationProperties.Name="SQL rights review"/>
+                                    <TextBlock Text="Operator observation, separate from live probes." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="CSV exports folder" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" x:Name="PickCsvFolder" Content="Browse…" Padding="12,5" Margin="9,0,0,0"/>
+                                        <TextBox x:Name="EditCsvFolder" AutomationProperties.Name="CSV exports folder"/>
+                                    </DockPanel>
+                                    <TextBlock Text="SqlLogins.csv and optional VmEvents.csv." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Earlier probe marker" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditTraceMarker" AutomationProperties.Name="Earlier probe marker"/>
+                                    <TextBlock Text="Paste the marker copied from Investigation." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <WrapPanel Margin="0,3,0,14">
+                                <TextBlock Text="XE duration (30–300 s)" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBox x:Name="EditXeSeconds" MaxLength="3" Width="75" Margin="13,0,25,0" AutomationProperties.Name="Extended Events duration"/>
+                                <CheckBox x:Name="EditXeAllHosts" Content="Include all client hosts in the DBA batch" VerticalAlignment="Center" ToolTip="Increases volume and can capture unrelated login metadata. Requires DBA review."/>
+                            </WrapPanel>
+                            <CheckBox x:Name="EditTestOdbc" Content="Compare ODBC Driver 18 using the same Windows login" Margin="0,2,0,9"/>
+                            <Border CornerRadius="6" Background="#E9F5F3" Padding="15,11" Margin="0,7,20,6">
+                                <TextBlock Text="Start the approved capture on the receiving instance, include successful and failed logins, then run a live check. Match the tool marker first. A missing machine login alone is inconclusive." TextWrapping="Wrap" Foreground="#165B55" LineHeight="20"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem x:Name="DpTab" Header="Distribution">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,15,16">
+                            <TextBlock Text="Trace content to a distribution point" Style="{DynamicResource Section}"/>
+                            <TextBlock Text="Select Distribution point on the left for a scoped check of IIS, services, storage and delivery logs. No vCenter or SQL queries run for that profile." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,0,12,15"/>
+                            <UniformGrid Columns="2">
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Distribution point" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditDpServer" AutomationProperties.Name="Distribution point"/>
+                                    <TextBlock Text="One host only. Leave blank to skip live DP checks." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Package or content ID" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditContentId" AutomationProperties.Name="Package or content ID"/>
+                                    <TextBlock Text="Optional. Highlights matching timeline rows." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <UniformGrid Columns="1">
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Distribution point log folder" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" x:Name="PickDpLogs" Content="Browse…" Padding="12,5" Margin="9,0,0,0"/>
+                                        <TextBox x:Name="EditDpLogs" AutomationProperties.Name="Distribution point log folder"/>
+                                    </DockPanel>
+                                    <TextBlock Text="Browse to a copy of the DP logs or a permitted UNC path." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <Border CornerRadius="6" Background="#E9F5F3" Padding="15,11" Margin="0,7,20,6">
+                                <TextBlock Text="Start at Distribution Status. Follow the same content version through distmgr, PkgXferMgr, smsdpprov and SMSdpmon. Check PullDP and DataTransferService on pull DPs." TextWrapping="Wrap" Foreground="#165B55" LineHeight="20"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem x:Name="VmTab" Header="VMware">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="23,17,15,16">
+                            <TextBlock Text="Virtual machine health and events" Style="{DynamicResource Section}"/>
+                            <TextBlock Text="Optional for site and SQL profiles. Enter exact inventory names. For offline review, put VmEvents.csv in the SQL trace exports folder." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,0,12,15"/>
+                            <WrapPanel Margin="0,0,0,12">
+                                <CheckBox x:Name="EditVmwareEnabled" Content="Review vCenter during live checks" Margin="0,0,32,0"/>
+                                <CheckBox x:Name="EditHostEvents" Content="Include current ESXi host events"/>
+                            </WrapPanel>
+                            <UniformGrid Columns="3">
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="vCenter host" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditVCenter" AutomationProperties.Name="vCenter host"/>
+                                    <TextBlock Text="HTTPS with certificate validation." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Port" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditVCenterPort" AutomationProperties.Name="Port"/>
+                                    <TextBlock Text="Default 443." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="Site VM" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSiteVm" AutomationProperties.Name="Site VM"/>
+                                    <TextBlock Text="Blank uses the site short name." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="HA peer VM" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditPeerVm" AutomationProperties.Name="HA peer VM"/>
+                                    <TextBlock Text="Blank uses the peer short name." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,22,12">
+                                    <TextBlock Text="SQL VM" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="EditSqlVm" AutomationProperties.Name="SQL VM"/>
+                                    <TextBlock Text="Optional. Listeners are never used as VM names." Style="{DynamicResource Subtle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <DockPanel Margin="0,4,20,5">
+                                <Button x:Name="RefreshPowerCli" DockPanel.Dock="Right" Content="Check again" Padding="11,5"/>
+                                <TextBlock x:Name="PowerCliState" TextWrapping="Wrap" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                            </DockPanel>
+                            <TextBlock Style="{DynamicResource Subtle}" TextWrapping="Wrap" Text="Use an approved PowerCLI deployment. For a new installation, review Broadcom’s guide and any legacy module conflicts before running this command in PowerShell 7.4+." Margin="0,3,18,8"/>
+                            <DockPanel Margin="0,0,20,4">
+                                <Button x:Name="CopyPowerCli" DockPanel.Dock="Right" Content="Copy" Margin="8,0,0,0" Padding="13,5"/>
+                                <TextBox x:Name="InstallPowerCli" IsReadOnly="True" Text="Install-Module -Name VCF.PowerCLI -Scope CurrentUser -Repository PSGallery" FontFamily="Consolas" FontSize="13" AutomationProperties.Name="Suggested installation command"/>
+                            </DockPanel>
+                            <Border CornerRadius="6" Background="#E9F5F3" Padding="15,11" Margin="0,7,20,6">
+                                <TextBlock Text="No automatic installs. Live checks use a visible sign-in for one run and a window of up to 24 hours. Distribution points are excluded." TextWrapping="Wrap" Foreground="#165B55" LineHeight="20"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Identity">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="23,18,23,18" MaxWidth="950" HorizontalAlignment="Left">
                             <TextBlock Text="Compare the user and the site service" Style="{DynamicResource Section}"/>

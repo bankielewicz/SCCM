@@ -1,5 +1,5 @@
 ﻿function Get-TriageEndpointFields {
-    'SqlHost','SqlInstance','Port','Database','SiteCode','MultiSubnet','Timeout','LogLevel'
+    'SqlHost','SqlInstance','Port','Database','SiteCode','MultiSubnet','Timeout','LogLevel','TestOdbc'
 }
 
 function Export-TriageEndpointSettings {
@@ -30,4 +30,25 @@ function Get-TriageEndpointConfig {
     $config.ReadSqlLog = $false
     Assert-TriageSettings $config
     return $config
+}
+
+function Invoke-TriageEndpointRun {
+    param($Config,$Progress = $null)
+    $ErrorActionPreference = 'Stop'
+    $ctx = New-TriageContext $Config Endpoint $Progress
+    try {
+        Set-TriageProgress $ctx 10 'Checking the local Site Component Manager identity'
+        Get-TriageSiteIdentity $ctx
+        if ($ctx.Run.ServiceMatch) {
+            Invoke-TriageStage $ctx 25 'Checking the site and configured SQL port' { param($c) Test-TriageTransport $c }
+            Invoke-TriageStage $ctx 55 'Testing SQL with the current service identity' { param($c) Invoke-TriageSql $c }
+        } else {
+            Add-TriageCheck $ctx EndpointGuard 'Endpoint check' Skipped 'The local Windows identity did not match the site service or was unverifiable. No SQL connection attempted.' 'Use your approved execution system on the site server under the existing service account.' Identity
+        }
+        Complete-TriageRun $ctx
+    } catch {
+        Write-TriageLog $ctx Normal "Endpoint check failed. $($_.Exception.Message)"
+        Write-TriageLog $ctx Debug $_.ScriptStackTrace
+        throw
+    }
 }
