@@ -4,7 +4,7 @@
 
 ## Start an investigation
 
-Extract the whole project to a writable, access-controlled Windows folder. Keep `lib` and `assets` beside `Start-SccmSqlTriage.ps1`. Run the following from a PowerShell prompt in that folder.
+Put the approved `Start-SccmSqlTriage.ps1` in a writable, access-controlled Windows folder. It contains the GUI and report templates. For the endpoint helper or optional background mode, extract the whole project to a dedicated local folder. Run the following from a PowerShell prompt there.
 
 ```powershell
 .\Start-SccmSqlTriage.ps1
@@ -16,7 +16,7 @@ Use Windows PowerShell 5.1 or PowerShell 7 with a desktop session. The launcher 
 - **Run live checks** uses the selected area, current Windows identity and saved settings. Use the affected site server for site diagnostics or the affected endpoint for client checks.
 - **Review files** reads only configured log folders and exported EVTX files. To work entirely offline, use local folders. A UNC path still requires file access over the network.
 - **Open saved run** loads an `evidence.json` without rerunning collectors. Choose **Report → Generate HTML report**, then **Open report**. The report includes the five whys and a worksheet. Print to PDF to retain notes you enter.
-- **Cancel run** requests a stop and leaves the previous result available. Windows or SQL calls already in progress may need to return first. An interrupted run can leave a partial log.
+- **Cancel run** requests a stop and leaves the previous result available. Windows or SQL calls already in progress may need to return first. An interrupted run can leave a partial log. If optional background startup takes longer than eight seconds, check the console for prompts.
 
 Live checks never restart services, install software, change SQL permissions, modify the site database or alter certificate validation. Connections and read attempts can appear in normal server audit logs.
 
@@ -25,7 +25,7 @@ Live checks never restart services, install software, change SQL permissions, mo
 If the window opens and a check later reports `AuthorizationManager check failed`, start with **Investigation → PowerShell diagnostics**. `EndInvoke` is where the window receives a background error. Its name alone does not tell you which step failed. Check the stage, policy and inner error in this tab and `logs\ui-*.log`. With logging off, read the window. A failure during library authorization occurs before the requested checks.
 
 1. Verify the entire extracted package with your Windows team. Check [PowerShell execution policies and zone handling](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies), application control, publisher trust, the deployment source and the desktop session. Download markers are a clue. Their presence alone does not diagnose the error.
-2. If the installation is approved and the GUI already opens, select **Settings → PowerShell → Run in this window** and save. Use **SQL retry example** and generate HTML. This uses the functions the launcher already loaded. The window waits until each operation completes. Cancellation is available only for background operations.
+2. If the installation is approved and the GUI already opens, select **Settings → PowerShell → Run in this window** and save. Use **SQL retry example** and generate HTML. This uses the functions the launcher already loaded. This mode is the default for a new folder. The single-file launcher uses it exclusively when the optional library folder is absent. A saved setting from an earlier build may still select background mode in a full checkout. Cancel works between checks. In-flight calls may have to return first.
 3. If the launcher or libraries are blocked, have the administrator provide a policy-compliant deployment, signed where required. The tool makes no trust or policy changes. Recheck the offline example before contacting a site.
 
 ## Site Component Manager cannot read site information

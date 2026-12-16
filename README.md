@@ -6,13 +6,13 @@ Investigate Configuration Manager failures from one read-only PowerShell window.
 
 ## Try it
 
-[Download the ZIP](https://github.com/bankielewicz/SCCM/archive/refs/heads/main.zip), extract it to a writable folder, then open PowerShell there.
+[Download the single-file GUI](https://github.com/bankielewicz/SCCM/raw/refs/heads/main/Start-SccmSqlTriage.ps1) or [get the full ZIP](https://github.com/bankielewicz/SCCM/archive/refs/heads/main.zip) for the endpoint helper. Open PowerShell in a writable folder containing your approved copy.
 
 ```powershell
 .\Start-SccmSqlTriage.ps1
 ```
 
-Requires a Windows desktop with Windows PowerShell 5.1 or PowerShell 7. No launch arguments or extra modules.
+Windows PowerShell 5.1 or PowerShell 7 on a Windows desktop. New installs use one script and one window. No launch arguments.
 
 1. Open **SQL retry example** for an offline tour, or review detected values in **Settings**.
 2. Choose an investigation area, then **Run live checks** or **Review files**.

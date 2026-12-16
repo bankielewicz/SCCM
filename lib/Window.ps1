@@ -46,26 +46,41 @@ function Show-TriageReply {
     }
 }
 
+function Update-TriageWindowProgress {
+    param([int]$Percent, [string]$Message)
+    $state = $script:TriageUI
+    if (!$state.Worker) { return }
+    $state.Progress.Value = $Percent
+    if (!$state.Worker.Cancelled) { Set-TriageStatus $state $Message }
+    if ($state.Window.IsLoaded) {
+        # Process pending WPF input and rendering between bounded calls.
+        $null = $state.Window.Dispatcher.Invoke([action]{},[Windows.Threading.DispatcherPriority]::Background)
+    }
+    if ($state.Worker.Cancelled) { throw [OperationCanceledException]::new('Cancelled by operator.') }
+}
+
 function Start-TriageWorker {
     param($Ui, [string]$Task, [string]$InputPath = '')
     if ($Ui.Worker) { return }
     $progress = [hashtable]::Synchronized(@{ Percent = 0; Message = 'Starting…'; Failure = '' })
     if ($Ui.Config.RunInWindow) {
         # Use the functions already loaded by the authorized launcher. No retry after a denial.
-        $Ui.Worker = [pscustomobject]@{ Task = $Task; Progress = $progress; Pipe = $null }
+        $progress.Pump = { param($Percent,$Message) Update-TriageWindowProgress $Percent $Message }
+        $Ui.Worker = [pscustomobject]@{ Task = $Task; Progress = $progress; Pipe = $null; Cancelled = $false }
         Set-TriageBusy $Ui $true
-        $Ui.StopButton.Visibility = 'Collapsed'
-        $Ui.Window.Cursor = [Windows.Input.Cursors]::Wait
+        $Ui.Progress.Value = 0
         try {
             $progress.Message = 'Running in the main window'
-            Set-TriageStatus $Ui 'Working in this window. Wait for the operation to finish.'
+            Update-TriageWindowProgress 2 'Working in this window…'
             $items = @(Invoke-TriageOperation $Ui.Config.PSObject.Copy() $Task $progress $Ui.Run $InputPath)
             Show-TriageReply $Ui $Task $items
-        } catch { Write-TriageUiError $Ui $_ }
-        finally {
+        } catch {
+            if ($Ui.Worker.Cancelled) { Set-TriageStatus $Ui 'Cancelled. Previous results remain available. Partial files may remain.' }
+            else { Write-TriageUiError $Ui $_ }
+        } finally {
             $Ui.Worker = $null
-            $Ui.Window.Cursor = $null
             Set-TriageBusy $Ui $false
+            if ($Ui.ClosePending) { $Ui.Window.Close() }
         }
         return
     }
@@ -94,6 +109,7 @@ function Start-TriageWorker {
         $null = $pipe.AddScript($work.ToString()).AddArgument($script:TriageHome).AddArgument($Ui.Config.PSObject.Copy()).AddArgument($Task).AddArgument($progress).AddArgument($Ui.Run).AddArgument($InputPath)
         $Ui.Worker = [pscustomobject]@{
             Pipe = $pipe; Space = $space; Async = $pipe.BeginInvoke(); Progress = $progress; Task = $Task; Cancelled = $false
+            Started = [datetime]::UtcNow; DelayLogged = $false
         }
         Set-TriageBusy $Ui $true
         $Ui.Progress.Value = 0
@@ -110,11 +126,11 @@ function Start-TriageWorker {
 
 function Stop-TriageWorker {
     param($Ui)
-    if (!$Ui.Worker -or !$Ui.Worker.Pipe -or $Ui.Worker.Cancelled) { return }
+    if (!$Ui.Worker -or $Ui.Worker.Cancelled) { return }
     $Ui.Worker.Cancelled = $true
     $Ui.StopButton.IsEnabled = $false
     Set-TriageStatus $Ui 'Cancelling after the current Windows or SQL call returns…'
-    $null = $Ui.Worker.Pipe.BeginStop($null,$null)
+    if ($Ui.Worker.Pipe) { $null = $Ui.Worker.Pipe.BeginStop($null,$null) }
 }
 
 function Update-TriageWorker {
@@ -123,7 +139,17 @@ function Update-TriageWorker {
     if (!$job -or !$job.Pipe) { return }
     if (!$job.Async.IsCompleted) {
         $Ui.Progress.Value = $job.Progress.Percent
-        if (!$job.Cancelled) { Set-TriageStatus $Ui $job.Progress.Message }
+        $elapsed = [int]([datetime]::UtcNow - $job.Started).TotalSeconds
+        if ($job.Progress.Message -in 'Starting…','Authorizing the background libraries' -and $elapsed -ge 8) {
+            $notice = "PowerShell startup delayed ($elapsed s). Check the console. Cancel and review Settings → PowerShell → Run in this window."
+            if ($job.Cancelled) { $notice = 'Waiting for PowerShell to release the worker. Check the host console for a pending prompt. No automatic retry.' }
+            Set-TriageStatus $Ui $notice -Problem
+            if (!$job.DelayLogged) {
+                $job.DelayLogged = $true
+                $log = [pscustomobject]@{ Level = $Ui.Config.LogLevel; LogFile = $Ui.UiLog; LogProblem = '' }
+                Write-TriageLog $log Normal "$($job.Task) / $($job.Progress.Message) / $notice"
+            }
+        } elseif (!$job.Cancelled) { Set-TriageStatus $Ui "$($job.Progress.Message)  ·  $elapsed s" }
         return
     }
     $Ui.Timer.Stop()
@@ -217,7 +243,6 @@ function Invoke-TriageUiAction {
 }
 
 function New-TriageWindow {
-    $asset = Join-Path $script:TriageHome 'assets'
     $ui = @{ Suppress = $true; Paths = Get-TriagePaths; Commands = @{}; Timeline = @(); ClosePending = $false }
     $script:TriageUI = $ui
     $windows = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -237,9 +262,9 @@ function New-TriageWindow {
             if ($ref.Mode -eq 'Screenshots') { $ui.Reference = $ref.Case }
         } catch { $startupError = $_ }
     }
-    $theme = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText((Join-Path $asset 'Theme.xaml')))
+    $theme = [Windows.Markup.XamlReader]::Parse((Get-TriageAsset 'Theme.xaml'))
     foreach ($file in 'Main','Settings') {
-        $markup = [IO.File]::ReadAllText((Join-Path $asset "$file.xaml"))
+        $markup = Get-TriageAsset "$file.xaml"
         $view = [Windows.Markup.XamlReader]::Parse($markup)
         foreach ($match in [regex]::Matches($markup,'x:Name="(\w+)"')) {
             $name = $match.Groups[1].Value
@@ -253,6 +278,11 @@ function New-TriageWindow {
     }
     $area = [Windows.SystemParameters]::WorkArea
     if ($area.Width -lt $ui.Window.Width -or $area.Height -lt $ui.Window.Height) { $ui.Window.WindowState = 'Maximized' }
+    if (![IO.File]::Exists((Join-Path $script:TriageHome 'lib\Load.ps1'))) {
+        $ui.Config.RunInWindow = $true
+        $ui.EditRunInWindow.IsEnabled = $false
+        $ui.EditRunInWindow.ToolTip = 'The standalone launcher runs all checks in the current window.'
+    }
     $ui.RuntimeTab.Add_GotFocus({
         if (!$script:TriageUI.RuntimeInfo.Text) { $script:TriageUI.RuntimeInfo.Text = Get-TriageExecutionInfo }
     })

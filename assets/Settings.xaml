@@ -211,7 +211,7 @@
                             <TextBlock FontWeight="SemiBold" Margin="0,17,0,5" Text="If authorization failed"/>
                             <TextBlock TextWrapping="Wrap" Text="Confirm the whole package is approved for this host. Ask the Windows team to verify signing, publisher trust, policy and application control. Use an approved local deployment and a supported desktop session. A background authorization error alone says nothing about SQL access."/>
                             <CheckBox x:Name="EditRunInWindow" Content="Run in this window" FontWeight="SemiBold" Margin="0,18,0,6"/>
-                            <TextBlock TextWrapping="Wrap" Text="For an approved launcher that opens successfully, this option uses its loaded functions in the current PowerShell session. Save settings, then select the offline example or open a saved run to verify. The window will wait and cannot cancel a running check in this mode."/>
+                            <TextBlock TextWrapping="Wrap" Text="Recommended. The launcher includes the GUI, checks and report templates in one script. It handles cancellation between steps. A Windows or SQL call may need to finish first. The optional background mode requires the complete, approved lib folder."/>
                             <TextBlock Style="{DynamicResource Subtle}" Margin="0,10,0,0" Text="This tool never changes execution policy, file trust or signatures. A blocked launcher requires your organization's approved deployment process."/>
                         </StackPanel>
                     </ScrollViewer>
